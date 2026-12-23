@@ -1,0 +1,25 @@
+[package]
+name = "crush"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A universal lossless compressor: LZ and BWT engines, its own container, bit-exact deflate recompression"
+
+[dependencies]
+
+[dev-dependencies]
+
+[[bin]]
+name = "crush"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true
+
+[profile.test]
+opt-level = 2

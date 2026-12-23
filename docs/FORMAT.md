@@ -1,0 +1,116 @@
+# The crush container (`.cr`), version 1
+
+A `.cr` file is a header, a run of self-describing block records, an index, and a
+fixed trailer. All integers are little-endian; "varint" is unsigned LEB128.
+
+```
++----------------+---------------------+-------------------+--------------+
+| header (12 B)  | block record, ...   | index             | trailer (32) |
++----------------+---------------------+-------------------+--------------+
+```
+
+## Header
+
+| bytes | field | meaning |
+|---|---|---|
+| 0..6 | magic | `43 52 55 53 48 01` = `CRUSH` + container version 1 |
+| 6 | flags | bit 0: blocks may reference earlier identical blocks (dedup on) |
+| 7 | log2_block | log2 of the average content-defined block size |
+| 8..12 | header CRC | CRC-32C of bytes 0..8 |
+
+A reader rejects a header whose checksum does not match, and judges a file to be
+a crush archive by this magic rather than by its name.
+
+## Block record
+
+Each record describes one block of original content:
+
+| field | type | meaning |
+|---|---|---|
+| kind | u8 | 0 unused, 1 stored, 2 LZ, 3 BWT, 4 reference |
+| raw_len | varint | length of the block before compression |
+| enc_len | varint | length of the payload that follows |
+| crc | u32 | CRC-32C of the *original* bytes of this block |
+| target | varint | only when kind = 4: the id of the block this one duplicates |
+| payload | enc_len bytes | the coded block (empty for a reference) |
+
+Block ids are sequential from 0 in file order. A reference always points at an
+earlier block that is not itself a reference, so resolution is one step.
+
+A block whose coded form is not smaller than its input is stored (kind 1), so an
+archive is never larger than its content plus records and index.
+
+## Index
+
+The index is written after the blocks and before the trailer. It carries its own
+CRC-32C in the trailer.
+
+| field | type | meaning |
+|---|---|---|
+| index version | u8 | 1 |
+| file count | varint | |
+| per file: path | string | varint length + UTF-8 bytes, relative, `/` separated |
+| mode | varint | permission bits |
+| mtime seconds | varint | zigzag-encoded i64 since the Unix epoch |
+| mtime nanoseconds | varint | |
+| size | varint | original length in bytes |
+| block count | varint | |
+| block ids | varint × n | zigzag delta from the previous id, first from 0 |
+| block count | varint | |
+| per block: offset | varint | delta from the previous record's offset |
+| record length | varint | bytes of the whole record including its header |
+| raw length | varint | |
+| kind | u8 | as in the record |
+| target | varint | only when kind = 4 |
+| directory count | varint | |
+| per directory: path, mode, mtime seconds, mtime nanoseconds | as above | |
+| symlink count | varint | |
+| per symlink: path, target, mtime seconds, mtime nanoseconds | strings as above | |
+
+Files, directories and symlinks are sorted by (extension, path) so that similar
+content sits near itself and two runs over the same tree give the same index.
+
+## Trailer
+
+The last 32 bytes of the file:
+
+| bytes | field |
+|---|---|
+| 0..4 | `CRZE` |
+| 4..12 | offset of the index (u64) |
+| 12..16 | length of the index (u32) |
+| 16..20 | CRC-32C of the index (u32) |
+| 20..28 | total length of the original content (u64) |
+| 28..32 | CRC-32C of the original content, in archive order (u32) |
+
+Reading the trailer is the only seek a lister or a selective extractor needs: it
+then reads the index and the blocks it was asked for, and nothing else.
+
+## Integrity
+
+* Every block: CRC-32C of its original bytes, checked on extraction.
+* The index: CRC-32C, checked when the archive is opened.
+* The header: CRC-32C.
+* The whole content: CRC-32C and total length in the trailer, checked by `crush t`.
+
+A mismatch is reported and stops extraction; a corrupt archive is never unpacked
+silently.
+
+## Blocks
+
+Block boundaries are content-defined: a gear rolling hash over the bytes triggers
+a cut when its low bits are zero, with a minimum of a quarter of the average and a
+maximum of four times. Two identical subtrees therefore cut at the same places and
+their blocks deduplicate; a byte inserted at the front of a file moves no boundary
+past the first data-defined cut.
+
+## Engine ids
+
+| id | engine |
+|---|---|
+| 1 | stored: the payload is the original bytes |
+| 2 | LZ: hash-chain match finder, optimal parse, adaptive binary range coder (see `src/engine/lz.rs`) |
+| 3 | BWT: suffix sort, move-to-front, zero-run coding, rANS (see `src/engine/bwt.rs`) |
+
+The engine that wins on a block is recorded per block, so the choice is visible
+(`crush l -v`) and a reader needs no guessing.

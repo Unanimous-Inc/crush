@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release
+      - name: Tests
+        run: cargo test --release
+      - name: Whole-program round trip
+        run: |
+          set -euo pipefail
+          C=./target/release/crush
+          mkdir -p /tmp/t/src/sub
+          echo hello > /tmp/t/src/a.txt
+          head -c 300000 /dev/urandom > /tmp/t/src/rand.bin
+          seq 1 50000 > /tmp/t/src/sub/nums.txt
+          cp /tmp/t/src/a.txt /tmp/t/src/a-copy.txt
+          $C a -q /tmp/t/src -o /tmp/t/x.cr
+          $C t /tmp/t/x.cr
+          $C l /tmp/t/x.cr | head -5
+          $C x -q /tmp/t/x.cr -o /tmp/t/out
+          diff -r /tmp/t/src /tmp/t/out/src
+          $C x -q /tmp/t/x.cr -i src/a.txt -o /tmp/t/one
+          test -f /tmp/t/one/src/a.txt
+          $C x -q /tmp/t/x.cr -i src/sub -o /tmp/t/two
+          test -f /tmp/t/two/src/sub/nums.txt
