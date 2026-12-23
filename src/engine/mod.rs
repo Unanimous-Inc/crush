@@ -2,6 +2,8 @@
 //! back. The container stores which engine produced each block, so a reader
 //! needs no guessing.
 
+pub mod lz;
+
 use std::io;
 
 pub const KIND_STORED: u8 = 1;
@@ -58,11 +60,9 @@ pub struct Coded {
 /// choice is visible in `crush l -v`.
 pub fn compress(engine: Engine, data: &[u8], level: u8) -> Coded {
     match engine {
+        Engine::Auto | Engine::Lz => Coded { kind: KIND_LZ, payload: lz::compress(data, level) },
+        Engine::Bwt => Coded { kind: KIND_BWT, payload: lz::compress(data, level) },
         Engine::Store => Coded { kind: KIND_STORED, payload: data.to_vec() },
-        _ => {
-            let _ = level;
-            Coded { kind: KIND_STORED, payload: data.to_vec() }
-        }
     }
 }
 
@@ -77,6 +77,7 @@ pub fn decompress(kind: u8, payload: &[u8], raw_len: usize) -> io::Result<Vec<u8
             }
             Ok(payload.to_vec())
         }
+        KIND_LZ => lz::decompress(payload, raw_len),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unknown block engine {kind}"),
