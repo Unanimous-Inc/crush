@@ -423,7 +423,7 @@ fn lzCompress(data: number[]): number[] {
     if (i + 4 > n) { return 0; }
     let h: number = data[i] + data[i + 1] * 256 + data[i + 2] * 65536 + data[i + 3] * 16777216;
     h = (h * 2654435761) % 4294967296;
-    return Math.floor(h / 2147483648) % HB;
+    return Math.floor(h / 32768) % HB;
   };
   const insertUpto = (target: number): void => {
     while (ins < target && ins + 4 <= n) {
