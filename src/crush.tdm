@@ -251,6 +251,59 @@ class Dec {
     return b;
   }
 
+  // One call per literal on the way in as well: the is_match bit and, when it
+  // says literal, the eight tree bits run on locals here. Returns the byte, or
+  // -1 when the token is a match and the caller must read one.
+  litOrMatchDec(m: LzModel, stateIdx: number, litBase: number): number {
+    let code: number = this.code;
+    let range: number = this.range;
+    const prob: number = m.isMatch[stateIdx];
+    const bound: number = Math.floor(range / 2048) * prob;
+    let isMatch: number = 0;
+    if (code < bound) {
+      range = bound;
+      m.isMatch[stateIdx] = prob + Math.floor((2048 - prob) / 32);
+    } else {
+      code = code - bound;
+      range = range - bound;
+      m.isMatch[stateIdx] = prob - Math.floor(prob / 32);
+      isMatch = 1;
+    }
+    while (range < 16777216) {
+      range = range * 256;
+      code = ((code * 256) + this.next()) % 4294967296;
+    }
+    if (isMatch === 1) {
+      this.code = code;
+      this.range = range;
+      return -1;
+    }
+    let mt: number = 1;
+    for (let i: number = 0; i < 8; i++) {
+      const idx: number = litBase + mt;
+      const pr: number = m.lit[idx];
+      const bnd: number = Math.floor(range / 2048) * pr;
+      let b: number = 0;
+      if (code < bnd) {
+        range = bnd;
+        m.lit[idx] = pr + Math.floor((2048 - pr) / 32);
+      } else {
+        code = code - bnd;
+        range = range - bnd;
+        m.lit[idx] = pr - Math.floor(pr / 32);
+        b = 1;
+      }
+      while (range < 16777216) {
+        range = range * 256;
+        code = ((code * 256) + this.next()) % 4294967296;
+      }
+      mt = mt * 2 + b;
+    }
+    this.code = code;
+    this.range = range;
+    return mt - 256;
+  }
+
   directBits(nbits: number): number {
     let v: number = 0;
     for (let i: number = 0; i < nbits; i++) {
@@ -558,10 +611,10 @@ fn lzDecompress(src: number[], rawLen: number): number[] {
   while (out.length < rawLen) {
     const p: number = out.length;
     const posState: number = p % POS_STATES;
-    if (d.bit(m.isMatch, state * POS_STATES + posState) === 0) {
-      const ctx: number = p === 0 ? 0 : Math.floor(out[p - 1] / 16);
-      const b: number = decTree(d, m.lit, ctx * 256, 8);
-      out.push(b);
+    const ctx: number = p === 0 ? 0 : (out[p - 1] >>> 4);
+    const litByte: number = d.litOrMatchDec(m, state * POS_STATES + posState, ctx * 256);
+    if (litByte >= 0) {
+      out.push(litByte);
       state = stateLit(state);
       continue;
     }
