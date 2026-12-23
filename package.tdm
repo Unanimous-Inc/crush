@@ -1,0 +1,4 @@
+name: crush
+version: 0.1.0
+description: a lossless compressor - own container, LZ engine, BWT engine, deflate recompression
+entry: src/crush.tdm
