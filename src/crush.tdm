@@ -174,6 +174,40 @@ class Enc {
     }
   }
 
+  // One call for a whole literal instead of nine: the eight tree bits and
+  // their renormalisation run on locals here, because a call per bit was most
+  // of the cost of compressing a byte.
+  litEnc(lit: number[], base: number, sym: number): void {
+    let m: number = 1;
+    let range: number = this.range;
+    let low: number = this.low;
+    for (let i: number = 7; i >= 0; i--) {
+      const idx: number = base + m;
+      const prob: number = lit[idx];
+      const bound: number = Math.floor(range / 2048) * prob;
+      const b: number = (sym >>> i) & 1;
+      if (b === 0) {
+        range = bound;
+        lit[idx] = prob + Math.floor((2048 - prob) / 32);
+      } else {
+        low = low + bound;
+        range = range - bound;
+        lit[idx] = prob - Math.floor(prob / 32);
+      }
+      while (range < 16777216) {
+        range = range * 256;
+        this.range = range;
+        this.low = low;
+        this.shiftLow();
+        range = this.range;
+        low = this.low;
+      }
+      m = m * 2 + b;
+    }
+    this.range = range;
+    this.low = low;
+  }
+
   finish(): number[] {
     for (let i: number = 0; i < 5; i++) { this.shiftLow(); }
     return this.out;
@@ -291,7 +325,7 @@ fn fill(n: number, v: number): number[] {
 fn encTree(e: Enc, p: number[], base: number, sym: number, nbits: number): void {
   let m: number = 1;
   for (let i: number = nbits - 1; i >= 0; i--) {
-    const b: number = Math.floor(sym / Math.pow(2, i)) % 2;
+    const b: number = (sym >>> i) & 1;
     e.bit(p, base + m, b);
     m = m * 2 + b;
   }
@@ -303,13 +337,13 @@ fn decTree(d: Dec, p: number[], base: number, nbits: number): number {
     const b: number = d.bit(p, base + m);
     m = m * 2 + b;
   }
-  return m - Math.pow(2, nbits);
+  return m - (1 << nbits);
 }
 
 fn encRev(e: Enc, p: number[], base: number, sym: number, nbits: number): void {
   let m: number = 1;
   for (let i: number = 0; i < nbits; i++) {
-    const b: number = Math.floor(sym / Math.pow(2, i)) % 2;
+    const b: number = (sym >>> i) & 1;
     e.bit(p, base + m, b);
     m = m * 2 + b;
   }
@@ -321,7 +355,7 @@ fn decRev(d: Dec, p: number[], base: number, nbits: number): number {
   for (let i: number = 0; i < nbits; i++) {
     const b: number = d.bit(p, base + m);
     m = m * 2 + b;
-    sym = sym + b * Math.pow(2, i);
+    sym = sym + (b << i);
   }
   return sym;
 }
@@ -421,9 +455,9 @@ fn lzCompress(data: number[]): number[] {
 
   const hashAt = (i: number): number => {
     if (i + 4 > n) { return 0; }
-    let h: number = data[i] + data[i + 1] * 256 + data[i + 2] * 65536 + data[i + 3] * 16777216;
-    h = (h * 2654435761) % 4294967296;
-    return Math.floor(h / 32768) % HB;
+    let h: number = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24);
+    h = Math.imul(h, 2654435761) >>> 0;
+    return (h >>> 9) & (HB - 1);
   };
   const insertUpto = (target: number): void => {
     while (ins < target && ins + 4 <= n) {
@@ -470,8 +504,8 @@ fn lzCompress(data: number[]): number[] {
     const posState: number = p % POS_STATES;
     if (blen < 2) {
       e.bit(m.isMatch, state * POS_STATES + posState, 0);
-      const ctx: number = p === 0 ? 0 : Math.floor(data[p - 1] / 16);
-      encTree(e, m.lit, ctx * 256, data[p], 8);
+      const ctx: number = p === 0 ? 0 : (data[p - 1] >>> 4);
+      e.litEnc(m.lit, ctx * 256, data[p]);
       state = stateLit(state);
       p = p + 1;
       continue;
