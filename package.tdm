@@ -1,4 +1,17 @@
-name: crush
-version: 0.1.0
-description: a lossless compressor - own container, LZ engine, BWT engine, deflate recompression
-entry: src/crush.tdm
+# crush -- a lossless compressor in tandem, as a loki package.
+name     = "crush"
+entry    = "src/crush.tdm"
+compiler = "4.13.0"
+deps     = []
+require  = []
+
+targets = [
+  { name = "crush", kind = "binary", sources = ["src/main.tdm"], roots = ["src"] },
+  { name = "lib",   kind = "library", roots = ["src"] },
+  { name = "tests", kind = "test",   sources = ["tests/crush.tdm"], roots = ["src", "tests"] },
+]
+
+profiles = [
+  { name = "dev",     flags = ["-O0"] },
+  { name = "release", flags = ["-O3"] },
+]

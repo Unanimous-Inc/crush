@@ -1,0 +1,56 @@
+// crush - the command line over the library in crush.tdm.
+
+import { compress, extract, list, verify } from "./crush.tdm";
+
+fn usage(): void {
+  println("crush - a lossless compressor (tandem)");
+  println("  crush a <file> [-o out.cr]   archive");
+  println("  crush x <archive.cr> [-o dir]  extract");
+  println("  crush l <archive.cr>         list");
+  println("  crush t <archive.cr>         test integrity");
+}
+
+fn main(): void {
+  const args: string[] = argv;
+  if (args.length === 0) { usage(); return; }
+  const cmd: string = args[0];
+  let path: string = "";
+  let outPath: string = "";
+  for (let i: number = 1; i < args.length; i++) {
+    if (args[i] === "-o" && i + 1 < args.length) {
+      outPath = args[i + 1];
+      i = i + 1;
+    } else if (path === "") {
+      path = args[i];
+    }
+  }
+  if (cmd === "a") {
+    if (path === "") { throw new Error("a: no input given"); }
+    if (outPath === "") { outPath = path + ".cr"; }
+    const data: number[] = fs.readFileBytes(path);
+    // the stored name is the last path component
+    let base: string = path;
+    const slash: number = path.lastIndexOf("/");
+    if (slash >= 0 && slash + 1 < path.length) { base = path.slice(slash + 1); }
+    const out: number[] = compress(data, base);
+    fs.writeFile(outPath, out);
+    println("crush: " + base + " " + String(data.length) + " -> " + String(out.length) + " bytes");
+  } else if (cmd === "l") {
+    for (const f of list(fs.readFileBytes(path))) {
+      println(String(f.size) + "  " + f.path);
+    }
+  } else if (cmd === "t") {
+    verify(fs.readFileBytes(path));
+    println("crush: ok");
+  } else if (cmd === "x") {
+    const files = extract(fs.readFileBytes(path));
+    if (outPath === "") { outPath = "."; }
+    for (const f of files) {
+      fs.writeFile(outPath + "/" + f.path, f.data);
+    }
+  } else {
+    usage();
+  }
+}
+
+main();

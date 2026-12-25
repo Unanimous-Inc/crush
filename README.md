@@ -11,8 +11,8 @@ Version 0.1.0.
 ## Build and run
 
 ```sh
-make            # tandem build src/crush.tdm -o bin/crush
-make test       # archive, test and extract a 300 KB file and compare the bytes
+make            # tandem build src/main.tdm -o bin/crush
+make test       # the CLI round trip, the library test and the rANS self test
 ```
 
 ```
@@ -21,6 +21,24 @@ crush x <archive.cr> [-o dir]    extract
 crush l <archive.cr>             list what an archive holds
 crush t <archive.cr>             test an archive's integrity
 ```
+
+## Use it as a library
+
+`src/crush.tdm` is the package entry (`package.tdm` names it), so a project
+that resolves the loki catalog entry can import it by name:
+
+```tandem
+import { compress, extract, list, verify } from "crush";
+```
+
+| call | answers |
+|---|---|
+| `compress(data: number[], name: string): number[]` | a `.cr` archive holding one file called `name` |
+| `extract(blob: number[]): Entry[]` | `{ path, data }` for every file, checksums and sizes verified |
+| `list(blob: number[]): FileInfo[]` | `{ path, size }` for every file, without decoding a block |
+| `verify(blob: number[]): boolean` | decodes every block and checks its CRC; throws on a damaged archive |
+
+`src/main.tdm` is the command line and only wraps those four.
 
 ## What works today
 
