@@ -2,6 +2,7 @@
 name     = "crush"
 entry    = "src/crush.tdm"
 compiler = "4.13.0"
+source   = "Unanimous-Inc/crush"
 deps     = []
 require  = []
 
