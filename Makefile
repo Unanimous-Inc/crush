@@ -3,10 +3,13 @@ BIN := bin/crush
 
 build:
 	mkdir -p bin
-	$(TANDEM) build src/crush.tdm -o $(BIN)
+	$(TANDEM) build src/main.tdm -o $(BIN)
 
 test: build
 	sh tests/roundtrip.sh $(BIN)
+	$(TANDEM) build tests/crush.tdm -o bin/crush-test
+	./bin/crush-test
+	sh tests/rans.sh
 
 clean:
 	rm -rf bin

@@ -823,8 +823,7 @@ fn buildIndex(files: FileEnt[], blocks: Rec[]): number[] {
   return out;
 }
 
-fn readArchive(path: string): Archive {
-  const buf: number[] = fs.readFileBytes(path);
+fn readArchive(buf: number[]): Archive {
   const a: Archive = new Archive();
   a.archiveLen = buf.length;
   const tAt: number = buf.length - 32;
@@ -921,93 +920,88 @@ fn readBlock(buf: number[], a: Archive, id: number): number[] {
   throw new Error("reference chain too deep");
 }
 
-// --------------------------------------------------------------------- CLI
+// ------------------------------------------------------------------- public
+// The library surface a consumer imports by bare name from this package.
+// Everything above is the codec; these four are the contract.
 
-fn usage(): void {
-  println("crush - a lossless compressor (tandem)");
-  println("  crush a <file> [-o out.cr]   archive");
-  println("  crush x <archive.cr> [-o dir]  extract");
-  println("  crush l <archive.cr>         list");
-  println("  crush t <archive.cr>         test integrity");
+export interface Entry {
+  path: string;
+  data: number[];
 }
 
-fn main(): void {
+export interface FileInfo {
+  path: string;
+  size: number;
+}
+
+// Compress data into a .cr archive holding one file named name.
+export fn compress(data: number[], name: string): number[] {
   crcInit();
-  const args: string[] = argv;
-  if (args.length === 0) { usage(); return; }
-  const cmd: string = args[0];
-  let path: string = "";
-  let outPath: string = "";
-  for (let i: number = 1; i < args.length; i++) {
-    if (args[i] === "-o" && i + 1 < args.length) {
-      outPath = args[i + 1];
-      i = i + 1;
-    } else if (path === "") {
-      path = args[i];
-    }
-  }
-  if (cmd === "a") {
-    if (path === "") { throw new Error("a: no input given"); }
-    if (outPath === "") { outPath = path + ".cr"; }
-    const data: number[] = fs.readFileBytes(path);
-    const out: number[] = [];
-    for (let i: number = 0; i < 6; i++) { out.push(MAGIC[i]); }
-    out.push(1);
-    out.push(20);
-    const hc: number = crc32c(out.slice(0, 8));
-    putU32(out, hc);
-    const pos: number[] = [out.length];
-    const files: FileEnt[] = [];
-    const blocks: Rec[] = [];
-    const seenHashes: number[] = [];
-    const seenIds: number[] = [];
-    const content: number[] = [0xFFFFFFFF, 0];
-    // the stored name is the last path component
-    let base: string = path;
-    const slash: number = path.lastIndexOf("/");
-    if (slash >= 0 && slash + 1 < path.length) { base = path.slice(slash + 1); }
-    addFileArc(out, pos, files, blocks, data, base, seenHashes, seenIds, content);
-    const index: number[] = buildIndex(files, blocks);
-    const indexOff: number = out.length;
-    for (let i: number = 0; i < index.length; i++) { out.push(index[i]); }
-    for (let i: number = 0; i < 4; i++) { out.push(TRAILER_MAGIC[i]); }
-    putU64(out, indexOff);
-    putU32(out, index.length);
-    putU32(out, crc32c(index));
-    putU64(out, content[1]);
-    putU32(out, (content[0] ^ 0xFFFFFFFF) >>> 0);
-    fs.writeFile(outPath, out);
-    println("crush: " + base + " " + String(data.length) + " -> " + String(out.length) + " bytes");
-  } else if (cmd === "l") {
-    const a: Archive = readArchive(path);
-    for (const f of a.files) {
-      println(String(f.size) + "  " + f.path);
-    }
-  } else if (cmd === "t") {
-    const buf: number[] = fs.readFileBytes(path);
-    const a: Archive = readArchive(path);
-    for (let i: number = 0; i < a.blocks.length; i++) {
-      const raw: number[] = readBlock(buf, a, i);
-      const rec: Rec = parseRecord(buf, a.blocks[i].off, a.blocks[i].recLen);
-      if (crc32c(raw) !== rec.crc) { throw new Error("block checksum does not match"); }
-    }
-    println("crush: ok");
-  } else if (cmd === "x") {
-    const buf: number[] = fs.readFileBytes(path);
-    const a: Archive = readArchive(path);
-    if (outPath === "") { outPath = "."; }
-    for (const f of a.files) {
-      const out: number[] = [];
-      for (const id of f.blocks) {
-        const raw: number[] = readBlock(buf, a, id);
-        for (let i: number = 0; i < raw.length; i++) { out.push(raw[i]); }
-      }
-      if (out.length !== f.size) { throw new Error("file came out the wrong size"); }
-      fs.writeFile(outPath + "/" + f.path, out);
-    }
-  } else {
-    usage();
-  }
+  const out: number[] = [];
+  for (let i: number = 0; i < 6; i++) { out.push(MAGIC[i]); }
+  out.push(1);
+  out.push(20);
+  const hc: number = crc32c(out.slice(0, 8));
+  putU32(out, hc);
+  const pos: number[] = [out.length];
+  const files: FileEnt[] = [];
+  const blocks: Rec[] = [];
+  const seenHashes: number[] = [];
+  const seenIds: number[] = [];
+  const content: number[] = [0xFFFFFFFF, 0];
+  addFileArc(out, pos, files, blocks, data, name, seenHashes, seenIds, content);
+  const index: number[] = buildIndex(files, blocks);
+  const indexOff: number = out.length;
+  for (let i: number = 0; i < index.length; i++) { out.push(index[i]); }
+  for (let i: number = 0; i < 4; i++) { out.push(TRAILER_MAGIC[i]); }
+  putU64(out, indexOff);
+  putU32(out, index.length);
+  putU32(out, crc32c(index));
+  putU64(out, content[1]);
+  putU32(out, (content[0] ^ 0xFFFFFFFF) >>> 0);
+  return out;
 }
 
-main();
+// Every file in the archive, each block checksummed and decoded. Throws when
+// a checksum, length or size disagrees with the archive's own record.
+export fn extract(blob: number[]): Entry[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: Entry[] = [];
+  for (const f of a.files) {
+    const data: number[] = [];
+    for (const id of f.blocks) {
+      const raw: number[] = readBlock(blob, a, id);
+      for (let i: number = 0; i < raw.length; i++) { data.push(raw[i]); }
+    }
+    if (data.length !== f.size) { throw new Error("file came out the wrong size"); }
+    const e: Entry = { path: f.path, data: data };
+    out.push(e);
+  }
+  return out;
+}
+
+// The name and size of every file in the archive, without decoding a block.
+export fn list(blob: number[]): FileInfo[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: FileInfo[] = [];
+  for (const f of a.files) {
+    const e: FileInfo = { path: f.path, size: f.size };
+    out.push(e);
+  }
+  return out;
+}
+
+// Decode every block and check its CRC; throws on a damaged archive, returns
+// true when the whole archive checks out.
+export fn verify(blob: number[]): boolean {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  for (let i: number = 0; i < a.blocks.length; i++) {
+    const raw: number[] = readBlock(blob, a, i);
+    const rec: Rec = parseRecord(blob, a.blocks[i].off, a.blocks[i].recLen);
+    if (crc32c(raw) !== rec.crc) { throw new Error("block checksum does not match"); }
+  }
+  return true;
+}

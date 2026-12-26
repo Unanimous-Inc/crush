@@ -1,0 +1,38 @@
+// The library surface, through the same import a consumer's package uses.
+import { compress, extract, list, verify } from "../src/crush.tdm";
+
+const data: number[] = [];
+let x: number = 12345;
+for (let i: number = 0; i < 70000; i++) {
+  x = (x * 1103515245 + 12345) % 2147483648;
+  data.push(Math.floor(x / 65536) % 251);
+}
+
+const blob: number[] = compress(data, "data.bin");
+const info = list(blob);
+assert(info.length === 1);
+assert(info[0].path === "data.bin");
+assert(info[0].size === data.length);
+
+const files = extract(blob);
+assert(files.length === 1);
+assert(files[0].path === "data.bin");
+assert(files[0].data.length === data.length);
+for (let i: number = 0; i < data.length; i++) {
+  if (files[0].data[i] !== data[i]) { throw new Error("round trip differs at " + String(i)); }
+}
+
+assert(verify(blob));
+
+let threw = false;
+try {
+  const bad: number[] = blob.slice();
+  bad[64] = (bad[64] + 1) % 256;
+  verify(bad);
+} catch (e) { threw = true; }
+assert(threw);
+
+const empty: number[] = compress([], "empty");
+assert(extract(empty)[0].data.length === 0);
+
+println("crush library ok");
