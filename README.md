@@ -24,7 +24,7 @@ crush t <archive.cr>             test an archive's integrity
 
 ## Use it as a library
 
-`src/crush.tdm` is the package entry (`package.tdm` names it), so a project
+`src/crush.tdm` is the package entry (`loki.toon` names it), so a project
 that resolves the loki catalog entry can import it by name:
 
 ```tandem
