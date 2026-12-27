@@ -919,7 +919,8 @@ fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, 
     const fp: number = hash32(raw);
     b.contentCrc = crcUpdate(b.contentCrc, raw, 0, raw.length);
     b.contentLen = b.contentLen + raw.length;
-    const dup: number = findDup(b.seen, crc, fp, raw.length);
+    let dup: number = -1;
+    if (b.opts.dedup) { dup = findDup(b.seen, crc, fp, raw.length); }
     const id: number = b.blocks.length;
     const rec: Rec = new Rec();
     rec.off = b.out.length;
@@ -938,10 +939,12 @@ fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, 
       const bytes: number[] = makeRecord(rec.kind, raw.length, crc, 0, payload);
       rec.recLen = bytes.length;
       for (let i: number = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
-      b.seen.crc.push(crc);
-      b.seen.hash.push(fp);
-      b.seen.len.push(raw.length);
-      b.seen.id.push(id);
+      if (b.opts.dedup) {
+        b.seen.crc.push(crc);
+        b.seen.hash.push(fp);
+        b.seen.len.push(raw.length);
+        b.seen.id.push(id);
+      }
     }
     b.blocks.push(rec);
     fe.blocks.push(id);
