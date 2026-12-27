@@ -109,8 +109,34 @@ past the first data-defined cut.
 | id | engine |
 |---|---|
 | 1 | stored: the payload is the original bytes |
-| 2 | LZ: hash-chain match finder, optimal parse, adaptive binary range coder (see `src/engine/lz.rs`) |
-| 3 | BWT: suffix sort, move-to-front, zero-run coding, rANS (see `src/engine/bwt.rs`) |
+| 2 | LZ: hash-chain match finder, four repeat distances, adaptive binary range coder (`src/crush.tdm`) |
+| 3 | BWT: suffix sort, move-to-front, zero-run coding, four-context rANS (`src/bwt.tdm`) |
 
-The engine that wins on a block is recorded per block, so the choice is visible
+With the default engine, each block is coded with both LZ and BWT and the
+smaller payload is kept; if neither is smaller than the original, the block is
+stored. The engine that wins is recorded per block, so the choice is visible
 (`crush l -v`) and a reader needs no guessing.
+
+## BWT payload
+
+A BWT payload is a sequence of pieces, each at most 1 MiB of original bytes:
+
+| field | type | meaning |
+|---|---|---|
+| piece_len | u32 | original bytes in this piece |
+| primary | u32 | row of the sentinel suffix in the sorted rotations |
+| nsyms | u32 | symbols in the rANS stream |
+| freq | u16 × 4 × 258 | frequency table per context, little-endian |
+| stream | bytes | rANS state (4 bytes little-endian) then renormalisation bytes |
+
+The transform appends a sentinel that sorts before every byte, sorts the
+suffixes by prefix doubling with counting sort, and writes the last column
+without the sentinel row. Move-to-front turns runs of equal bytes into runs of
+zeroes; a run of `z` zeroes becomes RUNA (256) and RUNB (257) pairs in
+bijective base 2, and every other MTF index passes through as itself.
+
+The rANS coder uses four contexts chosen by the previous symbol: 0, 1..3,
+4..15, and 16..257. Frequencies are scaled to 4096 and every context's table
+sums to 4096, including an empty context (which gives symbol 0 the whole
+scale). The encoder runs backwards from the last symbol and the decoder reads
+forward, so the stream starts with the 4-byte state.
