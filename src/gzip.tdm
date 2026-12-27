@@ -8,14 +8,24 @@ export fn isGzip(src: number[]): boolean {
   return src.length >= 18 && src[0] === 0x1f && src[1] === 0x8b && src[2] === 8;
 }
 
-// Recompress one gzip member. Throws when the input is not a single complete
-// gzip member, when its checksum disagrees with the decoded bytes, or when the
-// re-encoded body is not smaller.
-export fn recompressGzip(src: number[]): number[] {
-  if (!isGzip(src)) { throw new Error("not a gzip member"); }
+class Member {
+  headerEnd: number = 0;
+  bodyEnd: number = 0;
+  end: number = 0;
+  size: number = 0;
+  crc: number = 0;
+}
+
+// Parse the member that starts at `at`: its header, the deflate body (whose
+// length only inflate knows) and the 8-byte trailer. Throws when the header
+// runs past the input or the trailer is missing.
+fn parseMember(src: number[], at: number): Member {
   const n: number = src.length;
-  const flags: number = src[3];
-  let p: number = 10;
+  if (at + 18 > n || src[at] !== 0x1f || src[at + 1] !== 0x8b || src[at + 2] !== 8) {
+    throw new Error("not a gzip member");
+  }
+  const flags: number = src[at + 3];
+  let p: number = at + 10;
   if ((flags & 4) !== 0) {
     if (p + 2 > n) { throw new Error("gzip header runs past the input"); }
     const xlen: number = src[p] + src[p + 1] * 256;
@@ -30,20 +40,36 @@ export fn recompressGzip(src: number[]): number[] {
     p = p + 1;
   }
   if ((flags & 2) !== 0) { p = p + 2; }
-  if (p >= n) { throw new Error("gzip header runs past the input"); }
-  const expected: number = src[n - 4] + src[n - 3] * 256 + src[n - 2] * 65536 + src[n - 1] * 16777216;
-  const body: number[] = src.slice(p, n - 8);
+  if (p + 8 > n) { throw new Error("gzip header runs past the input"); }
+  const res = inflate(src.slice(p));
+  const bodyEnd: number = p + res.used;
+  if (bodyEnd + 8 > n) { throw new Error("gzip member has no trailer"); }
+  const m: Member = new Member();
+  m.headerEnd = p;
+  m.bodyEnd = bodyEnd;
+  m.end = bodyEnd + 8;
+  m.crc = src[bodyEnd] + src[bodyEnd + 1] * 256 + src[bodyEnd + 2] * 65536 + src[bodyEnd + 3] * 16777216;
+  m.size = src[bodyEnd + 4] + src[bodyEnd + 5] * 256 + src[bodyEnd + 6] * 65536 + src[bodyEnd + 7] * 16777216;
+  return m;
+}
+
+// Recompress one gzip member. Throws when the input is not a single complete
+// gzip member, when its checksum disagrees with the decoded bytes, or when the
+// re-encoded body is not smaller.
+export fn recompressGzip(src: number[]): number[] {
+  if (!isGzip(src)) { throw new Error("not a gzip member"); }
+  const m: Member = parseMember(src, 0);
+  if (m.end !== src.length) { throw new Error("gzip body has trailing bytes"); }
+  const body: number[] = src.slice(m.headerEnd, m.bodyEnd);
   const res = inflate(body);
   const plain: number[] = res.data;
-  if (plain.length !== expected) { throw new Error("gzip size disagrees with the trailer"); }
-  if (res.used !== body.length) { throw new Error("gzip body has trailing bytes"); }
-  const crc: number = src[n - 8] + src[n - 7] * 256 + src[n - 6] * 65536 + src[n - 5] * 16777216;
-  if (crc32Ieee(plain) !== crc) { throw new Error("gzip checksum does not match"); }
+  if (plain.length !== m.size) { throw new Error("gzip size disagrees with the trailer"); }
+  if (crc32Ieee(plain) !== m.crc) { throw new Error("gzip checksum does not match"); }
   const coded: number[] = deflate(plain);
-  if (coded.length + 8 >= n - p) { throw new Error("no smaller rewrite"); }
+  if (coded.length + 8 >= m.end - m.headerEnd) { throw new Error("no smaller rewrite"); }
   const out: number[] = [];
-  for (let i: number = 0; i < p; i++) { out.push(src[i]); }
+  for (let i: number = 0; i < m.headerEnd; i++) { out.push(src[i]); }
   for (let i: number = 0; i < coded.length; i++) { out.push(coded[i]); }
-  for (let i: number = n - 8; i < n; i++) { out.push(src[i]); }
+  for (let i: number = m.bodyEnd; i < m.end; i++) { out.push(src[i]); }
   return out;
 }
