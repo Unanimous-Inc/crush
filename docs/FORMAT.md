@@ -206,25 +206,46 @@ header is parsed for the optional fields in order: FEXTRA (a u16 length then
 that many bytes), FNAME and FCOMMENT (zero-terminated), and FHCRC (two bytes).
 The header bytes and the trailer are copied unchanged. The body is inflated
 and checked against the trailer's size and CRC-32; the deflate stream must
-consume the whole body, so a multi-member gzip or trailing bytes are refused.
-The decoded bytes are re-deflated and the new body is kept only when it is
-strictly smaller than the old one.
+consume the whole body.
+
+A gzip file may be several members concatenated. Each member is parsed on its
+own: the deflate body ends where inflate stops, the 8-byte trailer follows it,
+and the next member starts right after. Every member's body is re-deflated and
+kept only when the new stream is strictly smaller than the old one; the file
+is rewritten only when the whole result is smaller than the input. Bytes after
+the last member that do not start another member are refused.
 
 ### zip
 
 The end-of-central-directory record is found by scanning backwards for its
-signature, then the central directory is parsed entry by entry. Zip64
-archives (the 0xFFFF/0xFFFFFFFF markers) are refused, and encrypted entries
-are copied through unchanged. For each entry the local header gives the data
-offset; a deflated entry (method 8, not encrypted) is inflated, checked
-against the central
+signature, then the central directory is parsed entry by entry. When the end
+record's entry count, central-directory size or central-directory offset is
+the 0xFFFF/0xFFFFFFFF marker, the zip64 end-of-central-directory locator (20
+bytes immediately before the end record) gives the offset of the zip64 end
+record, which carries the 64-bit entry count, central-directory size and
+offset. A central-directory entry whose compressed size, uncompressed size or
+local header offset is 0xFFFFFFFF takes the real value from its zip64 extra
+field (header id 1), in the fixed order uncompressed size, compressed size,
+local header offset, disk start; only the fields that carry the marker are
+present. Encrypted entries are copied through unchanged.
+
+For each entry the local header gives the data offset; a deflated entry
+(method 8, not encrypted) is inflated, checked against the central
 directory's size and CRC-32, re-deflated, and the new body is kept only when
 it is smaller than the old one and inflates back to the same bytes. Every
 entry is then written out with a fresh local header (sizes written in the
 header, so the data-descriptor flag bit 3 is cleared), followed by the
 central directory and the end record with the new offsets and sizes. Stored
 entries, names, extra fields, comments, times, dates and attributes pass
-through unchanged.
+through unchanged, except that a zip64 extra field is dropped from the copied
+extra bytes and a fresh one is written when the new sizes or offset need it.
+
+The rewritten archive is written as zip64 when the entry count, a size or an
+offset needs it: the end record carries the markers, a zip64 end record and
+locator precede it, and the entry gets a fresh zip64 extra field in its local
+header and central-directory entry. A small archive that was zip64 on input
+is written back as a plain zip, because nothing in it needs the 64-bit
+fields any more.
 
 ### The deflate encoder
 
