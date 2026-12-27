@@ -371,3 +371,88 @@ export fn bwtRansDecode(src: number[], n: number, freq: number[], cum: number[])
   for (let i: number = 0; i < out.length; i++) { res.push(out[i]); }
   return res;
 }
+
+// ------------------------------------------------------------------ wrapping
+
+fn bwtPutU16(out: number[], v: number): void {
+  out.push(v % 256);
+  out.push(Math.floor(v / 256) % 256);
+}
+
+fn bwtPutU32(out: number[], v: number): void {
+  out.push(v % 256);
+  out.push(Math.floor(v / 256) % 256);
+  out.push(Math.floor(v / 65536) % 256);
+  out.push(Math.floor(v / 16777216) % 256);
+}
+
+fn bwtGetU16(src: number[], at: number): number {
+  return src[at] + src[at + 1] * 256;
+}
+
+fn bwtGetU32(src: number[], at: number): number {
+  return src[at] + src[at + 1] * 256 + src[at + 2] * 65536 + src[at + 3] * 16777216;
+}
+
+// Compress one block with the BWT engine. Each piece is framed as
+// piece_len u32, primary u32, symbol count u32, the four frequency tables
+// (u16 little-endian), then the rANS stream.
+export fn bwtCompress(data: number[]): number[] {
+  const out: number[] = [];
+  let pos: number = 0;
+  while (pos < data.length) {
+    let end: number = pos + BWT_PIECE;
+    if (end > data.length) { end = data.length; }
+    const piece: number[] = data.slice(pos, end);
+    const bwt: number[] = [];
+    const primary: number = bwtForward(piece, bwt);
+    const mtf: number[] = mtfEncode(bwt);
+    const syms: number[] = rleEncode(mtf);
+    const freq: number[] = bwtFreqs(syms);
+    const cum: number[] = bwtCums(freq);
+    const coded: number[] = bwtRansEncode(syms, freq, cum);
+    bwtPutU32(out, piece.length);
+    bwtPutU32(out, primary);
+    bwtPutU32(out, syms.length);
+    for (let i: number = 0; i < freq.length; i++) { bwtPutU16(out, freq[i]); }
+    for (let i: number = 0; i < coded.length; i++) { out.push(coded[i]); }
+    pos = end;
+  }
+  return out;
+}
+
+export fn bwtDecompress(src: number[], rawLen: number): number[] {
+  const out: number[] = [];
+  let pos: number = 0;
+  while (out.length < rawLen) {
+    if (pos + 12 > src.length) { throw new Error("truncated BWT block"); }
+    const pieceLen: number = bwtGetU32(src, pos);
+    const primary: number = bwtGetU32(src, pos + 4);
+    const nsyms: number = bwtGetU32(src, pos + 8);
+    pos = pos + 12;
+    const freq: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+    const cum: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+    for (let c: number = 0; c < BWT_NCTX; c++) {
+      let acc: number = 0;
+      for (let s: number = 0; s < BWT_SYMS; s++) {
+        if (pos + 2 > src.length) { throw new Error("truncated BWT header"); }
+        const f: number = bwtGetU16(src, pos);
+        pos = pos + 2;
+        freq[c * BWT_SYMS + s] = f;
+        cum[c * BWT_SYMS + s] = acc;
+        acc = acc + f;
+      }
+      if (acc !== BWT_SCALE) { throw new Error("BWT frequency table does not add up"); }
+    }
+    const rest: number[] = src.slice(pos);
+    const dec: number[] = bwtRansDecode(rest, nsyms, freq, cum);
+    pos = pos + dec[0];
+    const syms: number[] = dec.slice(1);
+    const mtf: number[] = rleDecode(syms, pieceLen);
+    if (mtf.length !== pieceLen) { throw new Error("zero-run decode did not fill the piece"); }
+    const bwt: number[] = mtfDecode(mtf);
+    const piece: number[] = bwtInverse(bwt, primary);
+    for (let i: number = 0; i < piece.length; i++) { out.push(piece[i]); }
+  }
+  return out;
+}
