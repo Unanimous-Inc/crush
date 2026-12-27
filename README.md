@@ -67,14 +67,22 @@ import { compress, extract, list, verify } from "crush";
 * Multiple files and directories in one archive, symlinks, modes and times:
   one file per archive for now.
 
-## Measured beside the oracle
+## Measured
 
-1 MiB of `/usr/share/doc` text, single-threaded, machine load ~25 so timings
-are inflated:
+1 MiB of `/usr/share/doc` text (the first 1,048,576 bytes of the corpus
+`bench/corpora.sh` builds), single-threaded, machine load ~44 so timings are
+inflated:
 
 | build | archive | ratio | compress |
 |---|---|---|---|
-| tandem | 217,666 | 4.82x | 1.62 s (0.65 MB/s) |
-| Rust oracle, level 1 | 178,137 | 5.89x | 0.050 s (21 MB/s) |
+| tandem, LZ + BWT chooser | 190,626 | 5.50x | 14.6 s (0.072 MB/s) |
 
-The gap is the point of the exercise: per-call cost in the coder, not the parse.
+All four 256 KiB blocks chose BWT. A 1.33 MB corpus from the same tree gave
+259,896 bytes (5.13x) in 25.4 s: five blocks BWT, the last 22.5 KB block LZ.
+`bench/engines.sh <file>` prints the same per-block table for any file.
+
+Historical rows, before the BWT engine and while the reference branch still
+built: LZ alone gave 217,666 bytes (4.82x) in 1.62 s on the same recipe, and
+the Rust oracle at level 1 gave 178,137 bytes (5.89x) in 0.050 s. The ratio
+moved toward the oracle; the time is dominated by the suffix sort, which is
+the next thing to speed up.
