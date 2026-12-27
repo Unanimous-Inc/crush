@@ -1,18 +1,6 @@
 # crush -- a lossless compressor in tandem, as a loki package.
+# The install and build information is in loki.toon beside this file.
 name     = "crush"
-entry    = "src/crush.tdm"
 compiler = "4.13.0"
 source   = "Unanimous-Inc/crush"
-deps     = []
-require  = []
-
-targets = [
-  { name = "crush", kind = "binary", sources = ["src/main.tdm"], roots = ["src"] },
-  { name = "lib",   kind = "library", roots = ["src"] },
-  { name = "tests", kind = "test",   sources = ["tests/crush.tdm"], roots = ["src", "tests"] },
-]
-
-profiles = [
-  { name = "dev",     flags = ["-O0"] },
-  { name = "release", flags = ["-O3"] },
-]
+loki     = "loki.toon"
