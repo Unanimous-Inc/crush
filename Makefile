@@ -10,6 +10,7 @@ test: build
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
 	./bin/crush-test
 	sh tests/rans.sh
+	sh tests/bwt.sh
 
 clean:
 	rm -rf bin

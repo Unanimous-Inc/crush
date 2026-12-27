@@ -102,15 +102,48 @@ Block boundaries are content-defined: a gear rolling hash over the bytes trigger
 a cut when its low bits are zero, with a minimum of a quarter of the average and a
 maximum of four times. Two identical subtrees therefore cut at the same places and
 their blocks deduplicate; a byte inserted at the front of a file moves no boundary
-past the first data-defined cut.
+past the first data-defined cut. The tandem build currently cuts at a fixed
+256 KiB instead; content-defined cuts are still on the roadmap.
 
 ## Engine ids
 
 | id | engine |
 |---|---|
 | 1 | stored: the payload is the original bytes |
-| 2 | LZ: hash-chain match finder, optimal parse, adaptive binary range coder (see `src/engine/lz.rs`) |
-| 3 | BWT: suffix sort, move-to-front, zero-run coding, rANS (see `src/engine/bwt.rs`) |
+| 2 | LZ: hash-chain match finder, four repeat distances, adaptive binary range coder (`src/crush.tdm`) |
+| 3 | BWT: suffix sort, move-to-front, zero-run coding, four-context rANS (`src/bwt.tdm`) |
 
-The engine that wins on a block is recorded per block, so the choice is visible
+With the default engine, each block is coded with both LZ and BWT and the
+smaller payload is kept; if neither is smaller than the original, the block is
+stored. The engine that wins is recorded per block, so the choice is visible
 (`crush l -v`) and a reader needs no guessing.
+
+## BWT payload
+
+A BWT payload is a sequence of pieces, each at most 1 MiB of original bytes:
+
+| field | type | meaning |
+|---|---|---|
+| piece_len | u32 | original bytes in this piece |
+| primary | u32 | row of the original string in the sorted rotations |
+| nsyms | u32 | symbols in the rANS stream |
+| freq | u16 × 4 × 259 | frequency table per context, little-endian |
+| stream | bytes | rANS state (4 bytes little-endian) then renormalisation bytes |
+
+The transform maps every data byte to `byte + 1` and appends a sentinel `0`,
+so the sentinel is strictly smaller than every data symbol even when the data
+contains zero bytes. It sorts the suffixes of that mapped string by prefix
+doubling with counting sort and writes the last column of all `piece_len + 1`
+rotations, sentinel row included. `primary` is the row of the original string,
+where the sentinel sits in the last column.
+
+Move-to-front runs over the 257-symbol alphabet (0..256) and turns runs of
+equal symbols into runs of zeroes; a run of `z` zeroes becomes RUNA (257) and
+RUNB (258) pairs in bijective base 2, and every other MTF index passes through
+as itself.
+
+The rANS coder uses four contexts chosen by the previous symbol: 0, 1..3,
+4..15, and 16..258. Frequencies are scaled to 4096 and every context's table
+sums to 4096, including an empty context (which gives symbol 0 the whole
+scale). The encoder runs backwards from the last symbol and the decoder reads
+forward, so the stream starts with the 4-byte state.

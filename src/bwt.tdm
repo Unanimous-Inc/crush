@@ -1,0 +1,490 @@
+// The BWT engine: suffix sort, move-to-front, zero-run coding, rANS.
+//
+// A block is split into pieces of at most 1 MiB, each sorted on its own (the
+// sort is the slow part, and a piece's own statistics are what the entropy
+// stage wants anyway). For each piece:
+//
+//   suffix array (prefix doubling) -> BWT + primary index -> MTF -> zero runs
+//     -> rANS with four contexts (the previous symbol's bucket)
+//
+// The transform works on a 257-symbol alphabet: every data byte is mapped to
+// byte + 1 and the sentinel is 0, so the sentinel is strictly smaller than
+// every data symbol even when the data contains zero bytes. The last column
+// has piece_len + 1 bytes (the sentinel row included) and the primary index is
+// the row of the original string, where that sentinel sits.
+//
+// Move-to-front turns runs of equal bytes into runs of zeroes; a run of z
+// zeroes becomes RUNA / RUNB pairs in bijective base 2, as bzip2 does, and the
+// rest is an MTF index 1..256. The stream layout follows the Rust reference on
+// ref/rust-reference, corrected where that branch did not compile or did not
+// invert: 259 symbols (0..256 plus RUNA=257 and RUNB=258), the full last
+// column, and the rANS state written little-endian before the renorm bytes.
+
+const BWT_SCALE_BITS: number = 12;
+const BWT_SCALE: number = 4096;
+const BWT_RANS_L: number = 8388608;
+const BWT_SYMS: number = 259;
+const BWT_ALPHA: number = 257;
+const BWT_RUN_A: number = 257;
+const BWT_RUN_B: number = 258;
+const BWT_NCTX: number = 4;
+const BWT_PIECE: number = 1048576;
+
+fn bwtFill(n: number, v: number): number[] {
+  const a: number[] = [];
+  for (let i: number = 0; i < n; i++) { a.push(v); }
+  return a;
+}
+
+// ------------------------------------------------------------- suffix array
+
+// Suffix array of s by prefix doubling with counting sort. s holds ranks
+// 0..256 where 0 is the unique sentinel; the answer is the start offset of
+// every suffix in ascending order.
+export fn suffixArrayU32(s: number[]): number[] {
+  const n: number = s.length;
+  const sa: number[] = bwtFill(n, 0);
+  const rank: number[] = bwtFill(n, 0);
+  const tmp: number[] = bwtFill(n, 0);
+  const r: number[] = bwtFill(n, 0);
+  const cntSize: number = n + 2 > 258 ? n + 2 : 258;
+  const cnt: number[] = bwtFill(cntSize, 0);
+  // Sort by the first rank (0..256) before doubling: the loop below assumes
+  // sa is already in rank order.
+  for (let i: number = 0; i < n; i++) { cnt[s[i]] = cnt[s[i]] + 1; }
+  for (let j: number = 1; j < 258; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+  for (let i: number = n - 1; i >= 0; i--) {
+    const c: number = s[i];
+    cnt[c] = cnt[c] - 1;
+    sa[cnt[c]] = i;
+  }
+  let classes: number = 1;
+  rank[sa[0]] = 0;
+  for (let j: number = 1; j < n; j++) {
+    if (s[sa[j]] !== s[sa[j - 1]]) { classes = classes + 1; }
+    rank[sa[j]] = classes - 1;
+  }
+  let k: number = 1;
+  while (classes < n) {
+    const maxk: number = classes + 1;
+    for (let j: number = 0; j < maxk; j++) { cnt[j] = 0; }
+    for (let i: number = 0; i < n; i++) {
+      const idx: number = sa[i];
+      const key: number = idx + k < n ? rank[idx + k] + 1 : 0;
+      cnt[key] = cnt[key] + 1;
+    }
+    for (let j: number = 1; j < maxk; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+    for (let i: number = n - 1; i >= 0; i--) {
+      const idx: number = sa[i];
+      const key: number = idx + k < n ? rank[idx + k] + 1 : 0;
+      cnt[key] = cnt[key] - 1;
+      tmp[cnt[key]] = idx;
+    }
+    for (let j: number = 0; j < maxk; j++) { cnt[j] = 0; }
+    for (let i: number = 0; i < n; i++) {
+      const idx: number = tmp[i];
+      cnt[rank[idx]] = cnt[rank[idx]] + 1;
+    }
+    for (let j: number = 1; j < maxk; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+    for (let i: number = n - 1; i >= 0; i--) {
+      const idx: number = tmp[i];
+      const key: number = rank[idx];
+      cnt[key] = cnt[key] - 1;
+      sa[cnt[key]] = idx;
+    }
+    r[sa[0]] = 0;
+    let newClasses: number = 1;
+    for (let j: number = 1; j < n; j++) {
+      const a: number = sa[j];
+      const b: number = sa[j - 1];
+      const ka: number = a + k < n ? rank[a + k] + 1 : 0;
+      const kb: number = b + k < n ? rank[b + k] + 1 : 0;
+      if (rank[a] !== rank[b] || ka !== kb) { newClasses = newClasses + 1; }
+      r[a] = newClasses - 1;
+    }
+    for (let i: number = 0; i < n; i++) { rank[i] = r[i]; }
+    classes = newClasses;
+    k = k * 2;
+    if (k >= n) { break; }
+  }
+  return sa;
+}
+
+// Suffix array of data with a unique sentinel appended: ranks start at
+// byte + 1 and the sentinel gets 0, so it sorts before every byte even when
+// the data contains zeroes.
+export fn suffixArrayWithSentinel(data: number[]): number[] {
+  const s: number[] = [];
+  for (let i: number = 0; i < data.length; i++) { s.push(data[i] + 1); }
+  s.push(0);
+  return suffixArrayU32(s);
+}
+
+// ----------------------------------------------------------- Burrows-Wheeler
+
+// Forward BWT: fills out with the last column of every rotation of the mapped
+// string (data + 1, sentinel 0), piece_len + 1 bytes, and returns the primary
+// index, the row of the original string where the sentinel sits.
+export fn bwtForward(data: number[], out: number[]): number {
+  const n: number = data.length;
+  const sa: number[] = suffixArrayWithSentinel(data);
+  let primary: number = 0;
+  for (let i: number = 0; i < sa.length; i++) {
+    const p: number = sa[i];
+    if (p === 0) {
+      primary = i;
+      out.push(0);
+    } else {
+      out.push(data[p - 1] + 1);
+    }
+  }
+  return primary;
+}
+
+// Invert the transform: bwt is the last column (rawLen + 1 mapped symbols),
+// primary the row of the original string. Walking LF from the row after it
+// rebuilds the text backwards, and the sentinel maps back to nothing.
+export fn bwtInverse(bwt: number[], primary: number, rawLen: number): number[] {
+  const n: number = bwt.length;
+  if (rawLen === 0) { return []; }
+  if (n !== rawLen + 1) { throw new Error("BWT column length disagrees with the piece"); }
+  if (primary >= n) { throw new Error("BWT primary index out of range"); }
+  const counts: number[] = bwtFill(BWT_ALPHA, 0);
+  for (let i: number = 0; i < n; i++) { counts[bwt[i]] = counts[bwt[i]] + 1; }
+  const start: number[] = bwtFill(BWT_ALPHA, 0);
+  let sum: number = 0;
+  for (let i: number = 0; i < BWT_ALPHA; i++) { start[i] = sum; sum = sum + counts[i]; }
+  const lf: number[] = bwtFill(n, 0);
+  const seen: number[] = bwtFill(BWT_ALPHA, 0);
+  for (let i: number = 0; i < n; i++) {
+    const c: number = bwt[i];
+    lf[i] = start[c] + seen[c];
+    seen[c] = seen[c] + 1;
+  }
+  const out: number[] = bwtFill(rawLen, 0);
+  let row: number = lf[primary];
+  for (let i: number = rawLen - 1; i >= 0; i--) {
+    if (bwt[row] === 0) { throw new Error("BWT column hit the sentinel early"); }
+    out[i] = bwt[row] - 1;
+    row = lf[row];
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ MTF/RLE
+
+// Move-to-front over the 257-symbol alphabet: every symbol becomes its index
+// in the list of recently seen symbols, which turns the BWT's runs of equal
+// symbols into runs of zeroes.
+export fn mtfEncode(data: number[]): number[] {
+  const table: number[] = [];
+  for (let i: number = 0; i < BWT_ALPHA; i++) { table.push(i); }
+  const out: number[] = [];
+  for (let i: number = 0; i < data.length; i++) {
+    const b: number = data[i];
+    let pos: number = 0;
+    while (table[pos] !== b) { pos = pos + 1; }
+    out.push(pos);
+    if (pos > 0) {
+      for (let j: number = pos; j > 0; j--) { table[j] = table[j - 1]; }
+      table[0] = b;
+    }
+  }
+  return out;
+}
+
+export fn mtfDecode(data: number[]): number[] {
+  const table: number[] = [];
+  for (let i: number = 0; i < BWT_ALPHA; i++) { table.push(i); }
+  const out: number[] = [];
+  for (let i: number = 0; i < data.length; i++) {
+    const p: number = data[i];
+    const v: number = table[p];
+    out.push(v);
+    if (p > 0) {
+      for (let j: number = p; j > 0; j--) { table[j] = table[j - 1]; }
+      table[0] = v;
+    }
+  }
+  return out;
+}
+
+// A run of z zeroes becomes RUNA/RUNB pairs in bijective base 2; every other
+// MTF index passes through unchanged.
+export fn rleEncode(mtf: number[]): number[] {
+  const out: number[] = [];
+  let i: number = 0;
+  while (i < mtf.length) {
+    if (mtf[i] === 0) {
+      let run: number = 0;
+      while (i < mtf.length && mtf[i] === 0) { run = run + 1; i = i + 1; }
+      let n: number = run;
+      while (n > 0) {
+        if (n % 2 === 1) {
+          out.push(BWT_RUN_A);
+          n = (n - 1) / 2;
+        } else {
+          out.push(BWT_RUN_B);
+          n = (n - 2) / 2;
+        }
+      }
+    } else {
+      out.push(mtf[i]);
+      i = i + 1;
+    }
+  }
+  return out;
+}
+
+export fn rleDecode(syms: number[], n: number): number[] {
+  const out: number[] = [];
+  let i: number = 0;
+  while (i < syms.length && out.length < n) {
+    const s: number = syms[i];
+    if (s === BWT_RUN_A || s === BWT_RUN_B) {
+      let run: number = 0;
+      let weight: number = 1;
+      while (i < syms.length && (syms[i] === BWT_RUN_A || syms[i] === BWT_RUN_B)) {
+        if (syms[i] === BWT_RUN_A) { run = run + weight; } else { run = run + 2 * weight; }
+        weight = weight * 2;
+        i = i + 1;
+        if (run > n) { throw new Error("zero run longer than the block"); }
+      }
+      for (let k: number = 0; k < run; k++) { out.push(0); }
+    } else {
+      out.push(s);
+      i = i + 1;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------- rANS
+
+// Context of the next symbol: the previous symbol's bucket. Zeroes (the
+// zero-run symbols) get their own context, then small indices, then the rest.
+fn bwtNextCtx(sym: number): number {
+  if (sym === 0) { return 0; }
+  if (sym < 4) { return 1; }
+  if (sym < 16) { return 2; }
+  return 3;
+}
+
+// Frequency tables for the four contexts, flat: context c, symbol s at
+// c * BWT_SYMS + s. Frequencies sum to BWT_SCALE in every context.
+export fn bwtFreqs(syms: number[]): number[] {
+  const counts: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  let ctx: number = 0;
+  for (let i: number = 0; i < syms.length; i++) {
+    const s: number = syms[i];
+    counts[ctx * BWT_SYMS + s] = counts[ctx * BWT_SYMS + s] + 1;
+    ctx = bwtNextCtx(s);
+  }
+  const freq: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    let total: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) { total = total + counts[base + s]; }
+    if (total === 0) { freq[base] = BWT_SCALE; continue; }
+    let best: number = 0;
+    for (let s: number = 1; s < BWT_SYMS; s++) {
+      if (counts[base + s] > counts[base + best]) { best = s; }
+    }
+    for (let s: number = 0; s < BWT_SYMS; s++) {
+      if (counts[base + s] > 0) {
+        const f: number = Math.floor(counts[base + s] * BWT_SCALE / total);
+        freq[base + s] = f < 1 ? 1 : f;
+      }
+    }
+    let sum: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) { sum = sum + freq[base + s]; }
+    if (sum < BWT_SCALE) {
+      freq[base + best] = freq[base + best] + (BWT_SCALE - sum);
+    } else if (sum > BWT_SCALE) {
+      let over: number = sum - BWT_SCALE;
+      while (over > 0) {
+        let pick: number = -1;
+        let pickF: number = 1;
+        for (let s: number = 0; s < BWT_SYMS; s++) {
+          if (freq[base + s] > pickF) { pick = s; pickF = freq[base + s]; }
+        }
+        if (pick < 0) { break; }
+        let d: number = pickF - 1;
+        if (d > over) { d = over; }
+        freq[base + pick] = freq[base + pick] - d;
+        over = over - d;
+      }
+    }
+  }
+  return freq;
+}
+
+export fn bwtCums(freq: number[]): number[] {
+  const cum: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    let acc: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) {
+      cum[base + s] = acc;
+      acc = acc + freq[base + s];
+    }
+  }
+  return cum;
+}
+
+// rANS over the symbol stream, coded backwards so the decoder reads forward.
+// The state is 32 bits; arithmetic is done in doubles (not bitwise) because
+// the state passes 2^31 and tandem's bitwise operators are 32-bit signed.
+// The stream is the 4-byte state little-endian, then the renorm bytes in the
+// order the decoder consumes them.
+export fn bwtRansEncode(syms: number[], freq: number[], cum: number[]): number[] {
+  const n: number = syms.length;
+  const ctxs: number[] = bwtFill(n, 0);
+  let ctx: number = 0;
+  for (let i: number = 0; i < n; i++) {
+    ctxs[i] = ctx;
+    ctx = bwtNextCtx(syms[i]);
+  }
+  let state: number = BWT_RANS_L;
+  const out: number[] = [];
+  for (let i: number = n - 1; i >= 0; i--) {
+    const s: number = syms[i];
+    const c: number = ctxs[i];
+    const f: number = freq[c * BWT_SYMS + s];
+    const start: number = cum[c * BWT_SYMS + s];
+    const xmax: number = 524288 * f;
+    while (state >= xmax) {
+      out.push(state % 256);
+      state = Math.floor(state / 256);
+    }
+    state = Math.floor(state / f) * BWT_SCALE + (state % f) + start;
+  }
+  const res: number[] = [];
+  res.push(state % 256);
+  res.push(Math.floor(state / 256) % 256);
+  res.push(Math.floor(state / 65536) % 256);
+  res.push(Math.floor(state / 16777216) % 256);
+  for (let i: number = out.length - 1; i >= 0; i--) { res.push(out[i]); }
+  return res;
+}
+
+// Decode n symbols; returns [bytes consumed, ...symbols].
+export fn bwtRansDecode(src: number[], n: number, freq: number[], cum: number[]): number[] {
+  if (src.length < 4) { throw new Error("truncated rANS stream"); }
+  let state: number = src[0] + src[1] * 256 + src[2] * 65536 + src[3] * 16777216;
+  let pos: number = 4;
+  const out: number[] = [];
+  let ctx: number = 0;
+  const lut: number[] = bwtFill(BWT_NCTX * BWT_SCALE, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    const lbase: number = c * BWT_SCALE;
+    for (let s: number = 0; s < BWT_SYMS; s++) {
+      const f: number = freq[base + s];
+      const start: number = cum[base + s];
+      for (let k: number = 0; k < f; k++) { lut[lbase + start + k] = s; }
+    }
+  }
+  while (out.length < n) {
+    const slot: number = state % BWT_SCALE;
+    const s: number = lut[ctx * BWT_SCALE + slot];
+    const f: number = freq[ctx * BWT_SYMS + s];
+    const start: number = cum[ctx * BWT_SYMS + s];
+    state = f * Math.floor(state / BWT_SCALE) + slot - start;
+    while (state < BWT_RANS_L && pos < src.length) {
+      state = state * 256 + src[pos];
+      pos = pos + 1;
+    }
+    out.push(s);
+    ctx = bwtNextCtx(s);
+  }
+  const res: number[] = [pos];
+  for (let i: number = 0; i < out.length; i++) { res.push(out[i]); }
+  return res;
+}
+
+// ------------------------------------------------------------------ wrapping
+
+fn bwtPutU16(out: number[], v: number): void {
+  out.push(v % 256);
+  out.push(Math.floor(v / 256) % 256);
+}
+
+fn bwtPutU32(out: number[], v: number): void {
+  out.push(v % 256);
+  out.push(Math.floor(v / 256) % 256);
+  out.push(Math.floor(v / 65536) % 256);
+  out.push(Math.floor(v / 16777216) % 256);
+}
+
+fn bwtGetU16(src: number[], at: number): number {
+  return src[at] + src[at + 1] * 256;
+}
+
+fn bwtGetU32(src: number[], at: number): number {
+  return src[at] + src[at + 1] * 256 + src[at + 2] * 65536 + src[at + 3] * 16777216;
+}
+
+// Compress one block with the BWT engine. Each piece is framed as
+// piece_len u32, primary u32, symbol count u32, the four frequency tables
+// (u16 little-endian), then the rANS stream.
+export fn bwtCompress(data: number[]): number[] {
+  const out: number[] = [];
+  let pos: number = 0;
+  while (pos < data.length) {
+    let end: number = pos + BWT_PIECE;
+    if (end > data.length) { end = data.length; }
+    const piece: number[] = data.slice(pos, end);
+    const bwt: number[] = [];
+    const primary: number = bwtForward(piece, bwt);
+    const mtf: number[] = mtfEncode(bwt);
+    const syms: number[] = rleEncode(mtf);
+    const freq: number[] = bwtFreqs(syms);
+    const cum: number[] = bwtCums(freq);
+    const coded: number[] = bwtRansEncode(syms, freq, cum);
+    bwtPutU32(out, piece.length);
+    bwtPutU32(out, primary);
+    bwtPutU32(out, syms.length);
+    for (let i: number = 0; i < freq.length; i++) { bwtPutU16(out, freq[i]); }
+    for (let i: number = 0; i < coded.length; i++) { out.push(coded[i]); }
+    pos = end;
+  }
+  return out;
+}
+
+export fn bwtDecompress(src: number[], rawLen: number): number[] {
+  const out: number[] = [];
+  let pos: number = 0;
+  while (out.length < rawLen) {
+    if (pos + 12 > src.length) { throw new Error("truncated BWT block"); }
+    const pieceLen: number = bwtGetU32(src, pos);
+    const primary: number = bwtGetU32(src, pos + 4);
+    const nsyms: number = bwtGetU32(src, pos + 8);
+    pos = pos + 12;
+    if (pieceLen === 0) { throw new Error("empty BWT piece"); }
+    const freq: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+    const cum: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+    for (let c: number = 0; c < BWT_NCTX; c++) {
+      let acc: number = 0;
+      for (let s: number = 0; s < BWT_SYMS; s++) {
+        if (pos + 2 > src.length) { throw new Error("truncated BWT header"); }
+        const f: number = bwtGetU16(src, pos);
+        pos = pos + 2;
+        freq[c * BWT_SYMS + s] = f;
+        cum[c * BWT_SYMS + s] = acc;
+        acc = acc + f;
+      }
+      if (acc !== BWT_SCALE) { throw new Error("BWT frequency table does not add up"); }
+    }
+    const rest: number[] = src.slice(pos);
+    const dec: number[] = bwtRansDecode(rest, nsyms, freq, cum);
+    pos = pos + dec[0];
+    const syms: number[] = dec.slice(1);
+    const mtf: number[] = rleDecode(syms, pieceLen + 1);
+    if (mtf.length !== pieceLen + 1) { throw new Error("zero-run decode did not fill the piece"); }
+    const bwt: number[] = mtfDecode(mtf);
+    const piece: number[] = bwtInverse(bwt, primary, pieceLen);
+    for (let i: number = 0; i < piece.length; i++) { out.push(piece[i]); }
+  }
+  return out;
+}

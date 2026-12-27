@@ -1,0 +1,157 @@
+// The BWT engine, stage by stage: suffix array, transform, MTF, zero runs,
+// rANS tables and coder, then whole pieces through the block entry points.
+import {
+  suffixArrayU32,
+  suffixArrayWithSentinel,
+  bwtForward,
+  bwtInverse,
+  mtfEncode,
+  mtfDecode,
+  rleEncode,
+  rleDecode,
+  bwtFreqs,
+  bwtCums,
+  bwtRansEncode,
+  bwtRansDecode,
+  bwtCompress,
+  bwtDecompress,
+} from "../src/bwt.tdm";
+
+fn bytesOf(s: string): number[] {
+  const out: number[] = [];
+  for (let i: number = 0; i < s.length; i++) { out.push(s.charCodeAt(i) & 0xFF); }
+  return out;
+}
+
+fn same(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) { return false; }
+  for (let i: number = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) { return false; }
+  }
+  return true;
+}
+
+fn text(n: number): number[] {
+  const words: string[] = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "and", "then"];
+  const out: number[] = [];
+  let x: number = 2654435769;
+  while (out.length < n) {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    const w: string = words[Math.floor(x / 65536) % words.length];
+    for (let i: number = 0; i < w.length; i++) { out.push(w.charCodeAt(i) & 0xFF); }
+    out.push(32);
+  }
+  return out.slice(0, n);
+}
+
+// 1. The suffix array is sorted: compare it against a direct sort of the
+// suffixes of "banana\0".
+const banana: number[] = [98, 97, 110, 97, 110, 97, 0];
+const sa: number[] = suffixArrayU32(banana);
+assert(sa.length === banana.length);
+for (let i: number = 1; i < sa.length; i++) {
+  const a: number = sa[i - 1];
+  const b: number = sa[i];
+  let k: number = 0;
+  while (a + k < banana.length && b + k < banana.length && banana[a + k] === banana[b + k]) { k = k + 1; }
+  const less: boolean = a + k >= banana.length || (b + k < banana.length && banana[a + k] < banana[b + k]);
+  if (!less) { throw new Error("suffix array out of order at " + String(i)); }
+}
+
+// 2. The transform inverts, including inputs that contain zero bytes.
+const words: string[] = ["banana", "abracadabra", "aaaa", "a", "mississippi"];
+for (const w of words) {
+  const data: number[] = bytesOf(w);
+  const bwt: number[] = [];
+  const primary: number = bwtForward(data, bwt);
+  assert(bwt.length === data.length + 1);
+  const back: number[] = bwtInverse(bwt, primary, data.length);
+  if (!same(back, data)) { throw new Error("BWT round trip differs for " + w); }
+}
+const withZero: number[] = [0, 1, 0, 0, 255, 0, 7, 0];
+const bwtZ: number[] = [];
+const primaryZ: number = bwtForward(withZero, bwtZ);
+assert(same(bwtInverse(bwtZ, primaryZ, withZero.length), withZero));
+
+// 3. MTF inverts.
+const sample: number[] = [0, 0, 0, 0, 0, 3, 0, 1, 0, 0, 255, 0];
+const mtf: number[] = mtfEncode(sample);
+assert(same(mtfDecode(mtf), sample));
+const wide: number[] = [256, 0, 256, 255, 256, 1];
+assert(same(mtfDecode(mtfEncode(wide)), wide));
+
+// 4. Zero runs in bijective base 2 invert, and a run longer than the piece
+// is refused.
+const syms: number[] = rleEncode(mtf);
+assert(same(rleDecode(syms, mtf.length), mtf));
+let threw: boolean = false;
+try {
+  rleDecode([257, 258, 258, 258, 258, 258, 258, 258, 258, 258, 258, 258], 3);
+} catch (e) { threw = true; }
+assert(threw);
+
+// 5. Frequency tables sum to the scale in every context, including an empty
+// context, and the coder round-trips the symbol stream.
+const t: number[] = text(5000);
+const bwtT: number[] = [];
+const primaryT: number = bwtForward(t, bwtT);
+const mtfT: number[] = mtfEncode(bwtT);
+const symsT: number[] = rleEncode(mtfT);
+const freq: number[] = bwtFreqs(symsT);
+const cum: number[] = bwtCums(freq);
+for (let c: number = 0; c < 4; c++) {
+  let sum: number = 0;
+  for (let s: number = 0; s < 259; s++) { sum = sum + freq[c * 259 + s]; }
+  if (sum !== 4096) { throw new Error("context " + String(c) + " sums to " + String(sum)); }
+}
+const coded: number[] = bwtRansEncode(symsT, freq, cum);
+const dec: number[] = bwtRansDecode(coded, symsT.length, freq, cum);
+assert(dec[0] === coded.length);
+assert(same(dec.slice(1), symsT));
+
+// 6. Whole pieces through the block entry points, text and binary.
+const lens: number[] = [1, 2, 7, 100, 5000, 70000];
+for (const len of lens) {
+  const data: number[] = text(len);
+  const c: number[] = bwtCompress(data);
+  const d: number[] = bwtDecompress(c, data.length);
+  if (!same(d, data)) { throw new Error("BWT piece round trip differs at len " + String(len)); }
+}
+const bin: number[] = [];
+for (let i: number = 0; i < 50000; i++) { bin.push((i * 7) % 256); }
+for (let i: number = 0; i < 10000; i++) { bin.push(0); }
+const cb: number[] = bwtCompress(bin);
+assert(same(bwtDecompress(cb, bin.length), bin));
+
+// 7. Text gets smaller, and a damaged header is refused.
+const big: number[] = text(70000);
+const cbig: number[] = bwtCompress(big);
+if (cbig.length >= big.length / 2) {
+  throw new Error("BWT ratio " + String(cbig.length) + " of " + String(big.length));
+}
+let bad: boolean = false;
+try {
+  const broken: number[] = cbig.slice();
+  broken[12] = 255;
+  broken[13] = 255;
+  bwtDecompress(broken, big.length);
+} catch (e) { bad = true; }
+assert(bad);
+
+// 8. The stream format is pinned against an independent Python port of the
+// same layout: piece header, 4 x 259 frequency table, then the rANS stream.
+const bananaBytes: number[] = bytesOf("banana");
+const bananaBwt: number[] = [];
+const bananaPrimary: number = bwtForward(bananaBytes, bananaBwt);
+assert(bananaPrimary === 4);
+assert(same(bananaBwt, [98, 111, 111, 99, 0, 98, 98]));
+const bananaCoded: number[] = bwtCompress(bananaBytes);
+assert(bananaCoded.length === 2089);
+assert(same(bananaCoded.slice(0, 12), [6, 0, 0, 0, 4, 0, 0, 0, 7, 0, 0, 0]));
+assert(same(bananaCoded.slice(2081), [4, 0, 0, 4, 57, 0, 2, 0]));
+const abraCoded: number[] = bwtCompress(bytesOf("abracadabra"));
+assert(abraCoded.length === 2090);
+assert(same(abraCoded.slice(0, 12), [11, 0, 0, 0, 3, 0, 0, 0, 11, 0, 0, 0]));
+assert(same(abraCoded.slice(2082), [0, 0, 36, 27, 146, 1, 73, 41]));
+
+println("bwt engine ok");

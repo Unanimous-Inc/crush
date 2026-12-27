@@ -13,6 +13,7 @@ while [ $i -lt 12 ]; do cat "$T/in.txt" >> "$T/in.txt.tmp"; i=$((i+1)); done
 mv "$T/in.txt.tmp" "$T/in.txt"
 "$BIN" a "$T/in.txt" -o "$T/x.cr"
 "$BIN" t "$T/x.cr"
+"$BIN" l -v "$T/x.cr"
 mkdir "$T/out"
 "$BIN" x "$T/x.cr" -o "$T/out"
 cmp "$T/in.txt" "$T/out/in.txt"

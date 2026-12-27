@@ -2,16 +2,22 @@
 //
 // Container .cr v1: header, self-describing block records, index, trailer.
 // Blocks are content-defined, duplicated blocks are stored once, and each block
-// goes through the LZ engine (hash chains, four repeat distances, an adaptive
-// binary range coder over the token grammar).
+// goes through both engines: LZ (hash chains, four repeat distances, an
+// adaptive binary range coder over the token grammar) and BWT (suffix sort,
+// move-to-front, zero runs, four-context rANS). The smaller payload wins, and
+// a block that does not shrink is stored.
 //
-// The Rust implementation on ref/rust-reference is the oracle: the byte stream
-// for a block is the same, so `crush t` on either side reads the other's file.
+// The Rust implementation on ref/rust-reference is the oracle for the LZ byte
+// stream. The BWT stream follows the same layout with the reference's sentinel
+// and rANS state-order defects corrected; docs/FORMAT.md states the layout.
+
+import { bwtCompress, bwtDecompress } from "./bwt.tdm";
 
 const MAGIC: number[] = [0x43, 0x52, 0x55, 0x53, 0x48, 0x01];
 const TRAILER_MAGIC: number[] = [0x43, 0x52, 0x5A, 0x45];
 const KIND_STORED: number = 1;
 const KIND_LZ: number = 2;
+const KIND_BWT: number = 3;
 const KIND_REF: number = 4;
 
 // ------------------------------------------------------------------ CRC-32C
@@ -664,10 +670,13 @@ fn compressBlock(data: number[]): number[] {
   if (data.length < 64) {
     return [KIND_STORED].concat(data);
   }
-  const coded: number[] = lzCompress(data);
-  if (coded.length < data.length) {
-    return [KIND_LZ].concat(coded);
+  const lz: number[] = lzCompress(data);
+  const bwt: number[] = bwtCompress(data);
+  if (bwt.length < lz.length) {
+    if (bwt.length < data.length) { return [KIND_BWT].concat(bwt); }
+    return [KIND_STORED].concat(data);
   }
+  if (lz.length < data.length) { return [KIND_LZ].concat(lz); }
   return [KIND_STORED].concat(data);
 }
 
@@ -678,6 +687,9 @@ fn decompressBlock(kind: number, payload: number[], rawLen: number): number[] {
   }
   if (kind === KIND_LZ) {
     return lzDecompress(payload, rawLen);
+  }
+  if (kind === KIND_BWT) {
+    return bwtDecompress(payload, rawLen);
   }
   throw new Error("unknown block engine " + String(kind));
 }
@@ -1004,4 +1016,34 @@ export fn verify(blob: number[]): boolean {
     if (crc32c(raw) !== rec.crc) { throw new Error("block checksum does not match"); }
   }
   return true;
+}
+
+export interface BlockInfo {
+  kind: number;
+  rawSize: number;
+  encSize: number;
+  target: number;
+}
+
+// The engine name for a block kind, as the container records it.
+export fn kindName(kind: number): string {
+  if (kind === KIND_STORED) { return "store"; }
+  if (kind === KIND_LZ) { return "lz"; }
+  if (kind === KIND_BWT) { return "bwt"; }
+  if (kind === KIND_REF) { return "dup"; }
+  return "unknown";
+}
+
+// Every block record in file order: engine kind, original size, coded size,
+// and the block a reference duplicates (0 for the rest).
+export fn blocks(blob: number[]): BlockInfo[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: BlockInfo[] = [];
+  for (let i: number = 0; i < a.blocks.length; i++) {
+    const r: Rec = parseRecord(blob, a.blocks[i].off, a.blocks[i].recLen);
+    const b: BlockInfo = { kind: r.kind, rawSize: r.rawLen, encSize: r.recLen, target: r.target };
+    out.push(b);
+  }
+  return out;
 }
