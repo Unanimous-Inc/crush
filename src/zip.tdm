@@ -78,6 +78,42 @@ export fn isZip(data: number[]): boolean {
   return findEocd(data) >= 0;
 }
 
+// The zip64 extra field (header id 1) carries the real values of the fields
+// that are 0xFFFFFFFF in the fixed header, in a fixed order: uncompressed
+// size, compressed size, local header offset, disk start.
+fn applyZip64Extra(e: ZipEnt): void {
+  let pos: number = 0;
+  while (pos + 4 <= e.extra.length) {
+    const id: number = rd16(e.extra, pos);
+    const sz: number = rd16(e.extra, pos + 2);
+    const end: number = pos + 4 + sz;
+    if (end > e.extra.length) { throw new Error("extra field runs past the entry"); }
+    if (id === 1) {
+      let q: number = pos + 4;
+      if (e.usize === 0xFFFFFFFF) {
+        if (q + 8 > end) { throw new Error("zip64 extra field too short"); }
+        e.usize = rd64(e.extra, q);
+        q = q + 8;
+      }
+      if (e.csize === 0xFFFFFFFF) {
+        if (q + 8 > end) { throw new Error("zip64 extra field too short"); }
+        e.csize = rd64(e.extra, q);
+        q = q + 8;
+      }
+      if (e.offset === 0xFFFFFFFF) {
+        if (q + 8 > end) { throw new Error("zip64 extra field too short"); }
+        e.offset = rd64(e.extra, q);
+        q = q + 8;
+      }
+      break;
+    }
+    pos = end;
+  }
+  if (e.usize === 0xFFFFFFFF || e.csize === 0xFFFFFFFF || e.offset === 0xFFFFFFFF) {
+    throw new Error("zip64 entry has no zip64 extra field");
+  }
+}
+
 // Recompress every deflated entry of a zip archive. An entry is rewritten
 // only when its CRC and size check out and the new deflate body is smaller
 // and inflates back to the same bytes; everything else is copied through.
@@ -123,12 +159,15 @@ export fn recompressZip(data: number[]): ZipResult {
     const clen: number = rd16(data, p + 32);
     e.attr = rd32(data, p + 38);
     e.offset = rd32(data, p + 42);
-    if (e.csize === 0xFFFFFFFF || e.usize === 0xFFFFFFFF || e.offset === 0xFFFFFFFF) {
-      throw new Error("zip64 entries are not rewritten yet");
+    if (p + 46 + nlen + elen + clen > data.length) {
+      throw new Error("central directory entry runs past the file");
     }
     e.name = data.slice(p + 46, p + 46 + nlen);
     e.extra = data.slice(p + 46 + nlen, p + 46 + nlen + elen);
     e.comment = data.slice(p + 46 + nlen + elen, p + 46 + nlen + elen + clen);
+    if (e.csize === 0xFFFFFFFF || e.usize === 0xFFFFFFFF || e.offset === 0xFFFFFFFF) {
+      applyZip64Extra(e);
+    }
     ents.push(e);
     p = p + 46 + nlen + elen + clen;
   }
