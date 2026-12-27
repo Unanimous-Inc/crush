@@ -133,9 +133,12 @@ A BWT payload is a sequence of pieces, each at most 1 MiB of original bytes:
 The transform maps every data byte to `byte + 1` and appends a sentinel `0`,
 so the sentinel is strictly smaller than every data symbol even when the data
 contains zero bytes. It sorts the suffixes of that mapped string by prefix
-doubling with counting sort and writes the last column of all `piece_len + 1`
-rotations, sentinel row included. `primary` is the row of the original string,
-where the sentinel sits in the last column.
+doubling, Manber-Myers: the suffixes ordered by their second half are the last
+`k` positions followed by `sa[j] - k` for every `sa[j] >= k`, and one stable
+counting sort of that list by the first half's rank gives the order by `2k`
+symbols. It writes the last column of all `piece_len + 1` rotations, sentinel
+row included. `primary` is the row of the original string, where the sentinel
+sits in the last column.
 
 Move-to-front runs over the 257-symbol alphabet (0..256) and turns runs of
 equal symbols into runs of zeroes; a run of `z` zeroes becomes RUNA (257) and
