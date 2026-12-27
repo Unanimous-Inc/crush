@@ -109,7 +109,7 @@ class Huff {
     let first: number = 0;
     let index: number = 0;
     for (let bits: number = 1; bits < 16; bits++) {
-      code = code * 2 + r.bit();
+      code = code + r.bit();
       const c: number = this.counts[bits];
       if (code - c < first) { return this.symbols[index + (code - first)]; }
       index = index + c;
