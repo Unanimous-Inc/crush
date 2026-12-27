@@ -156,3 +156,36 @@ load 12-13, outputs checked with Python's `gzip` and `zipfile`:
 The level-6 gzip is refused because the encoder does not beat zlib's level 6
 on this text; the level-1 stream is what recompression is for.
 
+Multi-member gzip and zip64 archives through `crush z` on the same 1 MiB
+slice, single-threaded, 3 reps, load 13-14 (user time is the median; wall
+time moved between 1.6 s and 3.2 s with the load), outputs checked with
+Python's `gzip` and `zipfile`:
+
+| input | before | after | user time |
+|---|---|---|---|
+| gzip, two level-1 members | 343,356 | 224,669 (1.53x smaller) | 1.59 s |
+| zip64, one level-1 entry | 342,728 | 223,851 (1.53x smaller) | 1.54 s |
+| zip, 65,536 stored entries (zip64 end record) | 5,745,046 | 5,745,046 (0 rewritten) | 0.43 s |
+
+The 65,536-entry archive has nothing to recompress; the rewrite is measured
+because its end record needs the zip64 form, and the output is a zip64
+archive Python's `zipfile` reads back with every entry.
+
+Content-defined blocks and multi-file archives, on the same 1 MiB slice and a
+tree built from it, single-threaded, 3 interleaved reps, load 17-22 (user time
+is the median of the three; wall time moved between 7.6 s and 15.1 s with the
+load):
+
+| run | archive | user time |
+|---|---|---|
+| one file, fixed 256 KiB cuts (before) | 190,626 | 6.31 s |
+| one file, content-defined cuts (after) | 193,561 | 6.85 s |
+| four files, 3,146,734 bytes, one archive (after) | 235,051 | 8.94 s |
+
+The single file is 1.5% larger and 8% slower in user time with content-defined
+cuts: the cuts land at less convenient places for BWT on this text. The tree
+is `a.txt` (the slice), `sub/b.txt` (a copy of it), `sub/c.txt` (a 1000-byte
+prefix followed by the slice) and `note.txt`; 10 of its 16 blocks are
+references, so the 3.15 MB tree is 235,051 bytes (13.4x) in 8.94 s. The same
+four files as separate archives with the fixed-cut build are 572,326 bytes
+(190,626 + 190,626 + 190,989 + 85), 2.43x larger.
