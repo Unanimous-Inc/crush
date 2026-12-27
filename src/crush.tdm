@@ -8,10 +8,13 @@
 // The Rust implementation on ref/rust-reference is the oracle: the byte stream
 // for a block is the same, so `crush t` on either side reads the other's file.
 
+import { bwtCompress, bwtDecompress } from "./bwt.tdm";
+
 const MAGIC: number[] = [0x43, 0x52, 0x55, 0x53, 0x48, 0x01];
 const TRAILER_MAGIC: number[] = [0x43, 0x52, 0x5A, 0x45];
 const KIND_STORED: number = 1;
 const KIND_LZ: number = 2;
+const KIND_BWT: number = 3;
 const KIND_REF: number = 4;
 
 // ------------------------------------------------------------------ CRC-32C
@@ -678,6 +681,9 @@ fn decompressBlock(kind: number, payload: number[], rawLen: number): number[] {
   }
   if (kind === KIND_LZ) {
     return lzDecompress(payload, rawLen);
+  }
+  if (kind === KIND_BWT) {
+    return bwtDecompress(payload, rawLen);
   }
   throw new Error("unknown block engine " + String(kind));
 }
