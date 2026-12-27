@@ -51,9 +51,10 @@ import { compress, extract, list, verify } from "crush";
   whole-archive length and CRC. Spec: [docs/FORMAT.md](docs/FORMAT.md).
 * LZ engine: hash-chain match finder, four repeat distances, an adaptive binary
   range coder over the token grammar the Rust oracle also uses.
-* BWT engine (`src/bwt.tdm`): suffix sort by prefix doubling, move-to-front,
-  zero-run coding in bijective base 2, and a four-context rANS coder. The
-  stream layout is in [docs/FORMAT.md](docs/FORMAT.md#bwt-payload).
+* BWT engine (`src/bwt.tdm`): suffix sort by prefix doubling, Manber-Myers
+  (one counting sort per round), move-to-front, zero-run coding in bijective
+  base 2, and a four-context rANS coder. The stream layout is in
+  [docs/FORMAT.md](docs/FORMAT.md#bwt-payload).
 * Per-block chooser: each block is coded with both LZ and BWT and the smaller
   payload is kept; a block that does not shrink is stored. `crush l -v` shows
   the engine and sizes of every block.
@@ -69,20 +70,35 @@ import { compress, extract, list, verify } from "crush";
 
 ## Measured
 
-1 MiB of `/usr/share/doc` text (the first 1,048,576 bytes of the corpus
-`bench/corpora.sh` builds), single-threaded, machine load ~44 so timings are
-inflated:
+The BWT stage bench (`bench/bwt-stages.tdm`) times each stage on one 256 KiB
+block of generated text; `bench/bwt-compare.sh <before> <after> 3` runs two
+builds interleaved and prints the load beside each run. On the same block,
+before and after the Manber-Myers suffix sort, at load 47-51 (3 interleaved
+reps, medians):
+
+| stage | before | after |
+|---|---|---|
+| suffix sort | 876 ms | 505 ms (1.73x) |
+| `bwtCompress` (sort, transform, MTF, runs, rANS) | 921 ms | 495 ms (1.86x) |
+| `bwtDecompress` | 89 ms | 68 ms (unchanged code, noise) |
+
+The archive bytes are identical before and after: the stream format did not
+change. 1 MiB of `/usr/share/doc` text (the first 1,048,576 bytes of the
+corpus `bench/corpora.sh` builds), single-threaded, at load 60-74 (3
+interleaved reps, medians):
 
 | build | archive | ratio | compress |
 |---|---|---|---|
-| tandem, LZ + BWT chooser | 190,626 | 5.50x | 14.6 s (0.072 MB/s) |
+| before (two counting sorts per round) | 190,626 | 5.50x | 12.6 s |
+| after (Manber-Myers, one counting sort per round) | 190,626 | 5.50x | 10.0 s (1.26x) |
 
-All four 256 KiB blocks chose BWT. A 1.33 MB corpus from the same tree gave
-259,896 bytes (5.13x) in 25.4 s: five blocks BWT, the last 22.5 KB block LZ.
-`bench/engines.sh <file>` prints the same per-block table for any file.
+All four 256 KiB blocks chose BWT. The archive time is now mostly the LZ pass
+the chooser runs on every block; the BWT pass is about 0.5 s per 256 KiB
+block. A 1.33 MB corpus from the same tree gave 259,896 bytes (5.13x) in
+16.9 s before and 14.0 s after (load 59 and 56): five blocks BWT, the last
+22.5 KB block LZ. `bench/engines.sh <file>` prints the same per-block table
+for any file.
 
 Historical rows, before the BWT engine and while the reference branch still
 built: LZ alone gave 217,666 bytes (4.82x) in 1.62 s on the same recipe, and
-the Rust oracle at level 1 gave 178,137 bytes (5.89x) in 0.050 s. The ratio
-moved toward the oracle; the time is dominated by the suffix sort, which is
-the next thing to speed up.
+the Rust oracle at level 1 gave 178,137 bytes (5.89x) in 0.050 s.
