@@ -7,6 +7,7 @@ build:
 
 test: build
 	sh tests/roundtrip.sh $(BIN)
+	sh tests/multi.sh $(BIN)
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
 	./bin/crush-test
 	sh tests/rans.sh
