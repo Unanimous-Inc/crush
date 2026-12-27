@@ -78,27 +78,25 @@ assert(dynRes.used === dynStream.length);
 // 3. Deflate round-trips through inflate: text, binary, empty, a single byte
 // and incompressible data (which takes the stored fallback, in more than one
 // block when it is larger than 65535 bytes).
-const samples: number[][] = [];
-samples.push(text(5000));
+fn checkRoundTrip(data: number[], label: string): void {
+  const coded: number[] = deflate(data);
+  const back = inflate(coded);
+  if (!same(back.data, data)) { throw new Error("deflate round trip differs for " + label); }
+  if (back.used !== coded.length) { throw new Error("deflate stream length disagrees for " + label); }
+}
+checkRoundTrip(text(5000), "text");
 const bin: number[] = [];
 for (let i: number = 0; i < 3000; i++) { bin.push((i * 7 + i * i) % 256); }
-samples.push(bin);
-samples.push([]);
-samples.push([65]);
+checkRoundTrip(bin, "binary");
+checkRoundTrip([], "empty");
+checkRoundTrip([65], "single byte");
 const rnd: number[] = [];
 let rx: number = 987654321;
 for (let i: number = 0; i < 70000; i++) {
   rx = (rx * 1103515 + 12345) % 2147483648;
   rnd.push(Math.floor(rx / 65536) % 256);
 }
-samples.push(rnd);
-for (let s: number = 0; s < samples.length; s++) {
-  const data: number[] = samples[s];
-  const coded: number[] = deflate(data);
-  const back = inflate(coded);
-  if (!same(back.data, data)) { throw new Error("deflate round trip differs for sample " + String(s)); }
-  if (back.used !== coded.length) { throw new Error("deflate stream length disagrees for sample " + String(s)); }
-}
+checkRoundTrip(rnd, "random");
 
 // 4. Text gets smaller, and an incompressible block is stored rather than
 // inflated.
