@@ -1,6 +1,7 @@
-// gzip member recompression: decode the deflate body, re-encode it smaller,
-// and keep the header and the CRC/length trailer so the member still inflates
-// to the same bytes.
+// gzip member recompression: decode each member's deflate body, re-encode it
+// smaller, and keep the header and the CRC/length trailer so every member
+// still inflates to the same bytes. A gzip file may be several members
+// concatenated; each is rewritten on its own and the members stay in order.
 
 import { inflate, deflate, crc32Ieee } from "./deflate.tdm";
 
@@ -53,23 +54,35 @@ fn parseMember(src: number[], at: number): Member {
   return m;
 }
 
-// Recompress one gzip member. Throws when the input is not a single complete
-// gzip member, when its checksum disagrees with the decoded bytes, or when the
-// re-encoded body is not smaller.
+// Recompress every member of a gzip file. A member's body is replaced only
+// when the new deflate stream is smaller; the file is rewritten only when the
+// whole result is smaller than the input. Throws when a member's checksum or
+// size disagrees with its bytes, when bytes after the last member are not
+// another member, or when nothing got smaller.
 export fn recompressGzip(src: number[]): number[] {
   if (!isGzip(src)) { throw new Error("not a gzip member"); }
-  const m: Member = parseMember(src, 0);
-  if (m.end !== src.length) { throw new Error("gzip body has trailing bytes"); }
-  const body: number[] = src.slice(m.headerEnd, m.bodyEnd);
-  const res = inflate(body);
-  const plain: number[] = res.data;
-  if (plain.length !== m.size) { throw new Error("gzip size disagrees with the trailer"); }
-  if (crc32Ieee(plain) !== m.crc) { throw new Error("gzip checksum does not match"); }
-  const coded: number[] = deflate(plain);
-  if (coded.length + 8 >= m.end - m.headerEnd) { throw new Error("no smaller rewrite"); }
   const out: number[] = [];
-  for (let i: number = 0; i < m.headerEnd; i++) { out.push(src[i]); }
-  for (let i: number = 0; i < coded.length; i++) { out.push(coded[i]); }
-  for (let i: number = m.bodyEnd; i < m.end; i++) { out.push(src[i]); }
+  let pos: number = 0;
+  while (pos < src.length) {
+    if (pos + 18 > src.length || src[pos] !== 0x1f || src[pos + 1] !== 0x8b || src[pos + 2] !== 8) {
+      throw new Error("trailing bytes after the last gzip member");
+    }
+    const m: Member = parseMember(src, pos);
+    const body: number[] = src.slice(m.headerEnd, m.bodyEnd);
+    const res = inflate(body);
+    const plain: number[] = res.data;
+    if (plain.length !== m.size) { throw new Error("gzip size disagrees with the trailer"); }
+    if (crc32Ieee(plain) !== m.crc) { throw new Error("gzip checksum does not match"); }
+    const coded: number[] = deflate(plain);
+    if (coded.length < body.length) {
+      for (let i: number = pos; i < m.headerEnd; i++) { out.push(src[i]); }
+      for (let i: number = 0; i < coded.length; i++) { out.push(coded[i]); }
+      for (let i: number = m.bodyEnd; i < m.end; i++) { out.push(src[i]); }
+    } else {
+      for (let i: number = pos; i < m.end; i++) { out.push(src[i]); }
+    }
+    pos = m.end;
+  }
+  if (out.length >= src.length) { throw new Error("no smaller rewrite"); }
   return out;
 }
