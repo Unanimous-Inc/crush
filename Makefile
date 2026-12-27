@@ -11,6 +11,7 @@ test: build
 	./bin/crush-test
 	sh tests/rans.sh
 	sh tests/bwt.sh
+	sh tests/cdc.sh
 	sh tests/deflate.sh $(BIN)
 
 clean:
