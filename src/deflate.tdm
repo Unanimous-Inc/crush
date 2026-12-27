@@ -157,11 +157,11 @@ export fn inflate(src: number[]): InflateResult {
       r = new BitReader(src);
       r.pos = p + 4 + len;
     } else {
-      let lit: Huff;
-      let dist: Huff;
+      let litLens: number[] = [];
+      let distLens: number[] = [];
       if (kind === 1) {
-        lit = new Huff(fixedLitLengths());
-        dist = new Huff(fillNum(32, 5));
+        litLens = fixedLitLengths();
+        distLens = fillNum(32, 5);
       } else {
         const hlit: number = r.take(5) + 257;
         const hdist: number = r.take(5) + 1;
@@ -190,9 +190,11 @@ export fn inflate(src: number[]): InflateResult {
           }
         }
         if (lens.length !== hlit + hdist) { throw new Error("code length table overruns its declared size"); }
-        lit = new Huff(lens.slice(0, hlit));
-        dist = new Huff(lens.slice(hlit));
+        litLens = lens.slice(0, hlit);
+        distLens = lens.slice(hlit);
       }
+      const lit: Huff = new Huff(litLens);
+      const dist: Huff = new Huff(distLens);
       let blockDone: boolean = false;
       while (!blockDone) {
         const sym: number = lit.decode(r);
