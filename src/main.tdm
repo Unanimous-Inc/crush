@@ -8,11 +8,11 @@ import { isZip, recompressZip } from "./zip.tdm";
 fn usage(): void {
   println("crush - a lossless compressor (tandem)");
   println("  crush a <path>... [-o out.cr]   archive files and directories");
-  println("      [--engine auto|lz|bwt|store] [--block-shift N] [--no-dedup]");
-  println("  crush x <archive.cr> [-o dir] [-i path]...   extract");
+  println("      [--engine auto|lz|bwt|store] [--block-shift N] [--no-dedup] [-f] [-q]");
+  println("  crush x <archive.cr> [-o dir] [-i path]... [-f] [-q]   extract");
   println("  crush l [-v] [-i path]... <archive.cr>   list (with -v: each block's engine)");
   println("  crush t <archive.cr>            test integrity");
-  println("  crush z <file> [-o out]         recompress the deflate streams in a gzip or zip");
+  println("  crush z <file> [-o out] [-f] [-q]   recompress the deflate streams in a gzip or zip");
 }
 
 fn parentOf(p: string): string {
@@ -87,6 +87,9 @@ fn main(): void {
       i = i + 1;
     } else if (args[i] === "--no-dedup") {
       opts.dedup = false;
+    } else if (args[i] === "--") {
+      for (let k: number = i + 1; k < args.length; k++) { paths.push(args[k]); }
+      i = args.length;
     } else {
       paths.push(args[i]);
     }
