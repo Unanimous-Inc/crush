@@ -1,23 +1,54 @@
 // crush - the command line over the library in crush.tdm.
 
-import { compress, extract, list, verify, blocks, kindName } from "./crush.tdm";
+import { compressTree, extract, list, dirs, links, verify, blocks, kindName } from "./crush.tdm";
+import { collect } from "./walk.tdm";
 import { isGzip, recompressGzip } from "./gzip.tdm";
 import { isZip, recompressZip } from "./zip.tdm";
 
 fn usage(): void {
   println("crush - a lossless compressor (tandem)");
-  println("  crush a <file> [-o out.cr]   archive");
-  println("  crush x <archive.cr> [-o dir]  extract");
-  println("  crush l [-v] <archive.cr>    list (with -v: each block's engine)");
-  println("  crush t <archive.cr>         test integrity");
-  println("  crush z <file> [-o out]      recompress the deflate streams in a gzip or zip");
+  println("  crush a <path>... [-o out.cr]   archive files and directories");
+  println("  crush x <archive.cr> [-o dir]   extract");
+  println("  crush l [-v] <archive.cr>       list (with -v: each block's engine)");
+  println("  crush t <archive.cr>            test integrity");
+  println("  crush z <file> [-o out]         recompress the deflate streams in a gzip or zip");
+}
+
+fn parentOf(p: string): string {
+  const slash: number = p.lastIndexOf("/");
+  if (slash <= 0) { return ""; }
+  return p.slice(0, slash);
+}
+
+fn depthOf(p: string): number {
+  let n: number = 0;
+  for (let i: number = 0; i < p.length; i++) {
+    if (p.charAt(i) === "/") { n = n + 1; }
+  }
+  return n;
+}
+
+// An entry path is safe to write under the output directory when it is
+// relative and has no ".." component.
+fn safePath(p: string): boolean {
+  if (p.length === 0 || p.charAt(0) === "/") { return false; }
+  let start: number = 0;
+  while (start <= p.length) {
+    let end: number = p.indexOf("/", start);
+    if (end < 0) { end = p.length; }
+    const part: string = p.slice(start, end);
+    if (part === "..") { return false; }
+    if (end === p.length) { break; }
+    start = end + 1;
+  }
+  return true;
 }
 
 fn main(): void {
   const args: string[] = argv;
   if (args.length === 0) { usage(); return; }
   const cmd: string = args[0];
-  let path: string = "";
+  const paths: string[] = [];
   let outPath: string = "";
   let verbose: boolean = false;
   for (let i: number = 1; i < args.length; i++) {
@@ -26,25 +57,42 @@ fn main(): void {
       i = i + 1;
     } else if (args[i] === "-v") {
       verbose = true;
-    } else if (path === "") {
-      path = args[i];
+    } else {
+      paths.push(args[i]);
     }
   }
   if (cmd === "a") {
-    if (path === "") { throw new Error("a: no input given"); }
-    if (outPath === "") { outPath = path + ".cr"; }
-    const data: number[] = fs.readFileBytes(path);
-    // the stored name is the last path component
-    let base: string = path;
-    const slash: number = path.lastIndexOf("/");
-    if (slash >= 0 && slash + 1 < path.length) { base = path.slice(slash + 1); }
-    const out: number[] = compress(data, base);
+    if (paths.length === 0) { throw new Error("a: no input given"); }
+    if (outPath === "") {
+      if (paths.length === 1) {
+        let p: string = paths[0];
+        while (p.length > 1 && p.charAt(p.length - 1) === "/") { p = p.slice(0, p.length - 1); }
+        outPath = p + ".cr";
+      } else {
+        outPath = "out.cr";
+      }
+    }
+    const res = collect(paths);
+    const out: number[] = compressTree(res.tree);
     fs.writeFile(outPath, out);
-    println("crush: " + base + " " + String(data.length) + " -> " + String(out.length) + " bytes");
+    let total: number = 0;
+    for (const f of res.tree.files) { total = total + f.data.length; }
+    println("crush: " + String(res.tree.files.length) + " files, " + String(res.tree.dirs.length) + " dirs, " +
+            String(res.tree.links.length) + " links, " + String(total) + " -> " + String(out.length) + " bytes");
+    if (res.skipped > 0) {
+      println("crush: " + String(res.skipped) + " skipped (not a regular file, directory or symlink)");
+    }
   } else if (cmd === "l") {
-    const blob: number[] = fs.readFileBytes(path);
+    if (paths.length === 0) { throw new Error("l: no archive given"); }
+    const blob: number[] = fs.readFileBytes(paths[0]);
     for (const f of list(blob)) {
       println(String(f.size) + "  " + f.path);
+    }
+    for (const d of dirs(blob)) {
+      println("dir   " + d.path);
+    }
+    for (const l of links(blob)) {
+      println("link  " + l.path + " -> " + l.target);
     }
     if (verbose) {
       const bs = blocks(blob);
@@ -53,18 +101,58 @@ fn main(): void {
       }
     }
   } else if (cmd === "t") {
-    verify(fs.readFileBytes(path));
+    if (paths.length === 0) { throw new Error("t: no archive given"); }
+    verify(fs.readFileBytes(paths[0]));
     println("crush: ok");
   } else if (cmd === "x") {
-    const files = extract(fs.readFileBytes(path));
+    if (paths.length === 0) { throw new Error("x: no archive given"); }
+    const blob: number[] = fs.readFileBytes(paths[0]);
     if (outPath === "") { outPath = "."; }
-    for (const f of files) {
-      fs.writeFile(outPath + "/" + f.path, f.data);
+    const ds = dirs(blob);
+    const ls = links(blob);
+    const files = extract(blob);
+    for (const d of ds) {
+      if (!safePath(d.path)) { throw new Error("unsafe path in archive: " + d.path); }
     }
+    for (const l of ls) {
+      if (!safePath(l.path)) { throw new Error("unsafe path in archive: " + l.path); }
+    }
+    for (const f of files) {
+      if (!safePath(f.path)) { throw new Error("unsafe path in archive: " + f.path); }
+    }
+    for (const d of ds) {
+      fs.mkdir(outPath + "/" + d.path, { recursive: true });
+    }
+    for (const f of files) {
+      const dest: string = outPath + "/" + f.path;
+      const par: string = parentOf(dest);
+      if (par !== "") { fs.mkdir(par, { recursive: true }); }
+      fs.writeFile(dest, f.data);
+      if (f.mode !== 0) { fs.chmod(dest, f.mode); }
+      fs.utimes(dest, f.mtime, f.mtime);
+    }
+    for (const l of ls) {
+      const dest: string = outPath + "/" + l.path;
+      const par: string = parentOf(dest);
+      if (par !== "") { fs.mkdir(par, { recursive: true }); }
+      fs.symlink(l.target, dest);
+    }
+    // Directory modes and times are set last, deepest first: writing a file
+    // into a directory moves its mtime.
+    const order: number[] = [];
+    for (let i: number = 0; i < ds.length; i++) { order.push(i); }
+    order.sort((a: number, b: number): number => depthOf(ds[a].path) - depthOf(ds[b].path));
+    for (let k: number = order.length - 1; k >= 0; k--) {
+      const d = ds[order[k]];
+      const dest: string = outPath + "/" + d.path;
+      if (d.mode !== 0) { fs.chmod(dest, d.mode); }
+      fs.utimes(dest, d.mtime, d.mtime);
+    }
+    println("crush: " + String(files.length) + " files, " + String(ds.length) + " dirs, " + String(ls.length) + " links");
   } else if (cmd === "z") {
-    if (path === "") { throw new Error("z: no archive given"); }
-    if (outPath === "") { outPath = path + ".crush"; }
-    const src: number[] = fs.readFileBytes(path);
+    if (paths.length === 0) { throw new Error("z: no archive given"); }
+    if (outPath === "") { outPath = paths[0] + ".crush"; }
+    const src: number[] = fs.readFileBytes(paths[0]);
     if (isGzip(src)) {
       const out: number[] = recompressGzip(src);
       fs.writeFile(outPath, out);

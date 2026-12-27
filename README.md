@@ -1,10 +1,12 @@
 # crush
 
 A lossless compressor, written in tandem: its own container, an LZ engine, a
-BWT engine, a per-block chooser, deflate recompression for gzip and zip
-archives, and a command line. The roadmap (rANS literals, content-defined
-block cuts) is on `ref/rust-reference`, which holds the Rust implementation
-the port started from — a reference to port from, never an alternative build.
+BWT engine, a per-block chooser, content-defined blocks deduplicated across
+files, multi-file archives with directories, symlinks, modes and times,
+deflate recompression for gzip and zip archives, and a command line. The
+roadmap (rANS literals, parallel block workers) is on `ref/rust-reference`,
+which holds the Rust implementation the port started from — a reference to
+port from, never an alternative build.
 That branch does not build as committed; the tandem BWT stream is pinned
 against an independent Python port instead (see
 [docs/FORMAT.md](docs/FORMAT.md#bwt-payload)).
@@ -15,11 +17,11 @@ Version 0.2.0.
 
 ```sh
 make            # tandem build src/main.tdm -o bin/crush
-make test       # the CLI round trip, the library test, the rANS self test, the BWT engine test and the deflate test
+make test       # the CLI round trip and tree test, the library test, the rANS, BWT, splitter and deflate tests
 ```
 
 ```
-crush a <file> [-o out.cr]       archive (default output: <file>.cr)
+crush a <path>... [-o out.cr]    archive files and directories (default output: <path>.cr for one path, out.cr for several)
 crush x <archive.cr> [-o dir]    extract
 crush l [-v] <archive.cr>        list what an archive holds (-v: each block's engine)
 crush t <archive.cr>             test an archive's integrity
@@ -38,11 +40,20 @@ import { compress, extract, list, verify } from "crush";
 | call | answers |
 |---|---|
 | `compress(data: number[], name: string): number[]` | a `.cr` archive holding one file called `name` |
-| `extract(blob: number[]): Entry[]` | `{ path, data }` for every file, checksums and sizes verified |
-| `list(blob: number[]): FileInfo[]` | `{ path, size }` for every file, without decoding a block |
-| `verify(blob: number[]): boolean` | decodes every block and checks its CRC; throws on a damaged archive |
+| `compressFiles(files: FileSpec[]): number[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
+| `compressTree(tree: TreeSpec): number[]` | one archive holding `{ files, dirs, links }` with modes and times |
+| `extract(blob: number[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
+| `list(blob: number[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
+| `dirs(blob: number[]): DirInfo[]` | `{ path, mode, mtime }` for every directory |
+| `links(blob: number[]): LinkInfo[]` | `{ path, target, mtime }` for every symlink |
+| `verify(blob: number[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
 | `blocks(blob: number[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
 | `kindName(kind: number): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
+
+`mtime` is a double in seconds since the Unix epoch; `mode` is the permission
+bits (`st_mode & 0o7777`). `src/walk.tdm` is the directory walker the command
+line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
+`TreeSpec` plus a count of skipped entries.
 
 `src/main.tdm` is the command line and only wraps those.
 
@@ -60,8 +71,18 @@ import { compress, extract, list, verify } from "crush";
 * Per-block chooser: each block is coded with both LZ and BWT and the smaller
   payload is kept; a block that does not shrink is stored. `crush l -v` shows
   the engine and sizes of every block.
-* Fixed-size 256 KiB blocks; identical blocks (same CRC and length) are stored
-  once and referenced.
+* Content-defined blocks (`src/cdc.tdm`): a 32-bit gear rolling hash cuts at
+  an average of 512 KiB (expected block 256 KiB, bounded to 128 KiB..2 MiB),
+  so a shifted copy of a file cuts at the same places. A block is stored once
+  and referenced when its CRC-32C, a second 32-bit hash and its length all
+  match a block already stored; the table is shared by every file in the
+  archive.
+* Multi-file archives: `crush a <path>...` walks files, directories and
+  symlinks (never following a link), stores paths, modes and mtimes, and
+  sorts the index by (extension, path) so two runs over the same tree give
+  the same archive. `crush x` recreates the directories, files, modes, times
+  and symlinks, and refuses an entry whose path is absolute or has a `..`
+  component. Paths are UTF-8 bytes in the index.
 * Deflate recompression (`crush z`, `src/deflate.tdm`, `src/gzip.tdm`,
   `src/zip.tdm`): a gzip member's deflate body or a zip entry's deflate body
   is inflated, re-deflated smaller (hash-chain LZ77 with lazy matching and
@@ -76,9 +97,12 @@ import { compress, extract, list, verify } from "crush";
 * Deflate recompression covers single-member gzip and zip archives; zip64
   archives and multi-member gzip are refused, and encrypted zip entries are
   copied through unchanged.
-* Content-defined block cuts: the tandem build cuts at a fixed 256 KiB.
-* Multiple files and directories in one archive, symlinks, modes and times:
-  one file per archive for now.
+* Selective extraction (`-i`), overwrite control (`-f`), progress, worker
+  threads and a configurable block shift or engine: the tandem build is
+  single-threaded, always picks the smaller of LZ and BWT per block, and
+  always cuts at shift 19.
+* Hard links are stored as two ordinary files; ownership (uid/gid) is not
+  stored; a symlink's own mtime is not restored on extraction.
 
 ## Measured
 
@@ -126,3 +150,22 @@ load 12-13, outputs checked with Python's `gzip` and `zipfile`:
 
 The level-6 gzip is refused because the encoder does not beat zlib's level 6
 on this text; the level-1 stream is what recompression is for.
+
+Content-defined blocks and multi-file archives, on the same 1 MiB slice and a
+tree built from it, single-threaded, 3 interleaved reps, load 17-22 (user time
+is the median of the three; wall time moved between 7.6 s and 15.1 s with the
+load):
+
+| run | archive | user time |
+|---|---|---|
+| one file, fixed 256 KiB cuts (before) | 190,626 | 6.31 s |
+| one file, content-defined cuts (after) | 193,561 | 6.85 s |
+| four files, 3,146,734 bytes, one archive (after) | 235,051 | 8.94 s |
+
+The single file is 1.5% larger and 8% slower in user time with content-defined
+cuts: the cuts land at less convenient places for BWT on this text. The tree
+is `a.txt` (the slice), `sub/b.txt` (a copy of it), `sub/c.txt` (a 1000-byte
+prefix followed by the slice) and `note.txt`; 10 of its 16 blocks are
+references, so the 3.15 MB tree is 235,051 bytes (13.4x) in 8.94 s. The same
+four files as separate archives with the fixed-cut build are 572,326 bytes
+(190,626 + 190,626 + 190,989 + 85), 2.43x larger.

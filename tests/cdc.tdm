@@ -1,0 +1,159 @@
+// The content-defined splitter: bounds, determinism, and cuts that depend on
+// the bytes rather than on their offset.
+import { splitter, boundary, Splitter } from "../src/cdc.tdm";
+
+// Pseudo-random bytes from a small LCG: varied enough that the gear hash
+// triggers on every scale, and the same sequence every run.
+fn bytes(n: number, seed: number): number[] {
+  const out: number[] = [];
+  let x: number = seed;
+  while (out.length < n) {
+    x = (x * 1103515 + 12345) % 2147483648;
+    out.push(Math.floor(x / 65536) % 256);
+  }
+  return out;
+}
+
+fn cuts(data: number[], s: Splitter, from: number): number[] {
+  const out: number[] = [];
+  let start: number = from;
+  while (start < data.length) {
+    const e: number = boundary(data, start, data.length, s);
+    if (e <= start) { throw new Error("splitter made no progress"); }
+    out.push(e - start);
+    start = e;
+  }
+  return out;
+}
+
+fn cutPositions(data: number[], s: Splitter): number[] {
+  const out: number[] = [];
+  let start: number = 0;
+  while (start < data.length) {
+    const e: number = boundary(data, start, data.length, s);
+    out.push(e);
+    start = e;
+  }
+  return out;
+}
+
+fn sameRange(a: number[], aStart: number, b: number[], bStart: number, len: number): boolean {
+  for (let i: number = 0; i < len; i++) {
+    if (a[aStart + i] !== b[bStart + i]) { return false; }
+  }
+  return true;
+}
+
+fn same(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) { return false; }
+  for (let i: number = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) { return false; }
+  }
+  return true;
+}
+
+// 1. The splitter's bounds follow the shift: a quarter of the average at the
+// low end, four times at the high end, and the shift is clamped to 16..28.
+const s16: Splitter = splitter(16);
+assert(s16.min === 16384);
+assert(s16.max === 262144);
+assert(s16.mask === 16383);
+const s19: Splitter = splitter(19);
+assert(s19.min === 131072);
+assert(s19.max === 2097152);
+assert(s19.mask === 131071);
+const sLow: Splitter = splitter(2);
+assert(sLow.min === 16384);
+assert(sLow.max === 262144);
+const sHigh: Splitter = splitter(40);
+assert(sHigh.min === 67108864);
+assert(sHigh.max === 1073741824);
+
+// 2. Every block is at most the maximum, every block but the last is at least
+// the minimum, and the sizes add up to the input.
+const data: number[] = bytes(1048576, 12345);
+const a: number[] = cuts(data, s19, 0);
+assert(a.length === 5);
+// The gear table and the hash are pinned: the same bytes cut at the same
+// places, and the first cut is a byte-defined position, not a fixed size.
+assert(a[0] === 244394);
+assert(a[1] === 143758);
+assert(a[2] === 138275);
+assert(a[3] === 347696);
+assert(a[4] === 174453);
+let total: number = 0;
+for (let i: number = 0; i < a.length; i++) {
+  if (a[i] > s19.max) { throw new Error("block longer than the maximum"); }
+  if (i + 1 < a.length && a[i] < s19.min) { throw new Error("block shorter than the minimum"); }
+  total = total + a[i];
+}
+assert(total === data.length);
+
+// 3. The same bytes give the same cuts every time.
+const b: number[] = cuts(data, s19, 0);
+assert(same(a, b));
+
+// 4. The cuts depend on the bytes, not on the offset: a prefix moves the first
+// cut and every later block is the same bytes as a block of the original, so a
+// shifted copy of a file deduplicates against it.
+const prefix: number[] = [];
+for (let i: number = 0; i < 1000; i++) { prefix.push(9); }
+const moved: number[] = [];
+for (let i: number = 0; i < prefix.length; i++) { moved.push(prefix[i]); }
+for (let i: number = 0; i < data.length; i++) { moved.push(data[i]); }
+const dataCuts: number[] = cutPositions(data, s19);
+const movedCuts: number[] = cutPositions(moved, s19);
+let matched: number = 0;
+for (let i: number = 0; i < movedCuts.length; i++) {
+  const mStart: number = i === 0 ? 0 : movedCuts[i - 1];
+  const mLen: number = movedCuts[i] - mStart;
+  for (let j: number = 0; j < dataCuts.length; j++) {
+    const dStart: number = j === 0 ? 0 : dataCuts[j - 1];
+    const dLen: number = dataCuts[j] - dStart;
+    if (dLen === mLen && sameRange(moved, mStart, data, dStart, mLen)) {
+      matched = matched + 1;
+      break;
+    }
+  }
+}
+assert(matched === dataCuts.length - 1);
+
+// 5. Different bytes cut differently: the same length of other bytes does not
+// share the cut list.
+const other: number[] = bytes(1048576, 12345);
+for (let i: number = 0; i < other.length; i++) { other[i] = (other[i] + 1) % 256; }
+const d: number[] = cuts(other, s19, 0);
+assert(!same(a, d));
+
+// 6. A run with no cut in it is cut at the maximum, and a file shorter than
+// the minimum is one block.
+const zeros: number[] = [];
+for (let i: number = 0; i < 300000; i++) { zeros.push(0); }
+const z: number[] = cuts(zeros, s16, 0);
+assert(z.length === 2);
+assert(z[0] === 262144);
+assert(z[1] === 300000 - 262144);
+const tiny: number[] = bytes(500, 7);
+const t: number[] = cuts(tiny, s19, 0);
+assert(t.length === 1);
+assert(t[0] === 500);
+
+// 7. A cut point is the same wherever the block starts: cutting from a
+// boundary the splitter chose gives the same rest of the list.
+const first: number = a[0];
+const rest: number[] = cuts(data, s19, first);
+assert(rest.length === a.length - 1);
+for (let i: number = 0; i < rest.length; i++) {
+  if (rest[i] !== a[i + 1]) { throw new Error("restarting at a cut changed the next cut"); }
+}
+
+// 8. The smaller scale cuts more often: the same bytes at shift 16 give many
+// more blocks, each within the shift-16 bounds.
+const small: number[] = cuts(data, s16, 0);
+assert(small.length > a.length * 4);
+for (let i: number = 0; i < small.length; i++) {
+  if (small[i] > s16.max) { throw new Error("shift-16 block longer than the maximum"); }
+  if (i + 1 < small.length && small[i] < s16.min) { throw new Error("shift-16 block shorter than the minimum"); }
+}
+
+println("cdc ok");

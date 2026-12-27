@@ -1,6 +1,6 @@
 entry: src/crush.tdm
 deps: []
-targets[5]:
+targets[6]:
   - name: crush
     kind: binary
     sources[1]: src/main.tdm
@@ -19,6 +19,10 @@ targets[5]:
   - name: deflate-tests
     kind: test
     sources[1]: tests/deflate.tdm
+    roots[2]: src,tests
+  - name: cdc-tests
+    kind: test
+    sources[1]: tests/cdc.tdm
     roots[2]: src,tests
 profiles[2]:
   - name: dev

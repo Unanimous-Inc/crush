@@ -69,6 +69,31 @@ CRC-32C in the trailer.
 
 Files, directories and symlinks are sorted by (extension, path) so that similar
 content sits near itself and two runs over the same tree give the same index.
+The extension is the part after the last dot of the file's name, lowercased,
+empty when there is none; directories and symlinks sort by path alone.
+
+The tandem build writes this layout field for field: the mode is the
+permission bits (`st_mode & 0o7777`), the mtime is the file's modification
+time split into whole seconds (zigzagged, so a time before 1970 stays one
+varint) and nanoseconds, and a file's block ids are zigzag deltas from the
+previous id, the first from 0. A reference block's id is a real block id, so
+the delta can step backwards. Paths are UTF-8 bytes; the reader decodes them
+back to code points, so a non-ASCII name survives the round trip.
+
+### Stored paths
+
+A stored path is relative and `/`-separated. A relative input keeps its shape
+minus a leading `./` and a trailing `/`; an absolute input is stored by its
+last component only (`/tmp/foo/bar` becomes `bar`), so an archive never
+carries an absolute path. `.` stores its children at the top level with no
+entry for the directory itself. Symlinks are stored as links with their
+target string and never followed, so a link to a directory does not pull the
+directory in twice. Sockets, fifos and devices are left out and counted as
+skipped.
+
+Extraction refuses an entry whose path is absolute or has a `..` component,
+before writing anything, so a hostile archive cannot write outside the output
+directory.
 
 ## Trailer
 
@@ -91,7 +116,8 @@ then reads the index and the blocks it was asked for, and nothing else.
 * Every block: CRC-32C of its original bytes, checked on extraction.
 * The index: CRC-32C, checked when the archive is opened.
 * The header: CRC-32C.
-* The whole content: CRC-32C and total length in the trailer, checked by `crush t`.
+* The whole content: CRC-32C and total length in the trailer, checked by `crush t`
+  (`verify` in the library) over the decoded blocks in archive order.
 
 A mismatch is reported and stops extraction; a corrupt archive is never unpacked
 silently.
@@ -102,8 +128,23 @@ Block boundaries are content-defined: a gear rolling hash over the bytes trigger
 a cut when its low bits are zero, with a minimum of a quarter of the average and a
 maximum of four times. Two identical subtrees therefore cut at the same places and
 their blocks deduplicate; a byte inserted at the front of a file moves no boundary
-past the first data-defined cut. The tandem build currently cuts at a fixed
-256 KiB instead; content-defined cuts are still on the roadmap.
+past the first data-defined cut.
+
+The tandem build (`src/cdc.tdm`) uses a 32-bit gear hash: a 256-entry table
+seeded with xorshift32 from `0x2545F491`, and `h = (h << 1) + table[byte]`
+modulo 2^32. For a shift `s` the average is `2^s`, the mask is `avg / 4 - 1`,
+the minimum is `max(avg / 4, 1024)` and the maximum is `4 * avg`. The first
+`min` bytes of a block are hashed without testing, then a cut fires at the
+first byte where `h & mask == 0`; a block with no trigger is cut at the
+maximum, and a tail shorter than the minimum is one block. The header's
+`log2_block` byte is the shift, 19 in the tandem build: average 512 KiB,
+expected block 256 KiB, bounded to 128 KiB..2 MiB.
+
+A block is a duplicate when its CRC-32C, a second 32-bit hash (FNV-style,
+`h = (h ^ byte) * 65599 mod 2^32`) and its length all match a block already
+stored; one 32-bit checksum alone would collide once in 2^32 pairs. The
+deduplicator's table is shared by every file in the archive, so a repeated
+file or a shifted copy of one costs a reference record per block.
 
 ## Engine ids
 

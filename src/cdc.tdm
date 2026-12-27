@@ -1,0 +1,68 @@
+// Content-defined block cuts with a gear rolling hash.
+//
+// Blocks have to start at places that depend on the data, not on a fixed byte
+// count: two copies of the same subtree then line up and the duplicate blocks
+// are stored once, while a block boundary shifts nowhere when a file gains a
+// few bytes at the front. The average block size is 2^shift bytes, bounded to
+// a quarter and four times that; the cut triggers when the low bits of the
+// hash are zero, which happens once every (average / 4) bytes, so the expected
+// block is half the average.
+
+let GEAR: number[] = [];
+
+fn gearInit(): void {
+  if (GEAR.length > 0) { return; }
+  const t: number[] = [];
+  let s: number = 0x2545F491;
+  for (let i: number = 0; i < 256; i++) {
+    s = (s ^ (s << 13)) >>> 0;
+    s = (s ^ (s >>> 17)) >>> 0;
+    s = (s ^ (s << 5)) >>> 0;
+    t.push(s);
+  }
+  GEAR = t;
+}
+
+export interface Splitter {
+  mask: number;
+  min: number;
+  max: number;
+}
+
+// A splitter for an average block of 2^shift bytes, clamped to 16..28.
+export fn splitter(shift: number): Splitter {
+  gearInit();
+  let sh: number = shift;
+  if (sh < 16) { sh = 16; }
+  if (sh > 28) { sh = 28; }
+  const avg: number = Math.pow(2, sh);
+  let mask: number = Math.floor(avg / 4) - 1;
+  if (mask < 0) { mask = 0; }
+  let min: number = Math.floor(avg / 4);
+  if (min < 1024) { min = 1024; }
+  const s: Splitter = { mask: mask, min: min, max: avg * 4 };
+  return s;
+}
+
+// Where the block that starts at start ends, given the data up to end. The
+// answer is end when the rest is shorter than the minimum, and start + max
+// when no cut triggers before the maximum.
+export fn boundary(data: number[], start: number, end: number, s: Splitter): number {
+  const len: number = end - start;
+  if (len < s.min) { return end; }
+  const limit: number = start + s.max;
+  const stop: number = limit < end ? limit : end;
+  let h: number = 0;
+  let i: number = start;
+  const look: number = start + s.min;
+  while (i < look && i < stop) {
+    h = ((h << 1) + GEAR[data[i]]) >>> 0;
+    i = i + 1;
+  }
+  while (i < stop) {
+    h = ((h << 1) + GEAR[data[i]]) >>> 0;
+    i = i + 1;
+    if ((h & s.mask) === 0) { return i; }
+  }
+  return stop;
+}

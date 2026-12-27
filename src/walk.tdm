@@ -1,0 +1,80 @@
+// Turning the paths a person names into what goes into an archive: files,
+// directories and symlinks, with their modes and times. Stored names are
+// relative and never start with a slash, so extracting an archive cannot
+// write outside the output directory.
+
+import { FileSpec, DirSpec, LinkSpec, TreeSpec } from "./crush.tdm";
+
+export interface WalkResult {
+  tree: TreeSpec;
+  skipped: number;
+}
+
+// The name an input gets inside the archive. A relative input keeps its
+// shape, minus a leading "./" and a trailing "/"; an absolute input is stored
+// by its last component only, the way tar strips a leading slash. "." and "./"
+// store their children at the top level, with no entry for the directory
+// itself.
+fn storedRoot(input: string): string {
+  let s: string = input;
+  while (s.length > 1 && s.charAt(s.length - 1) === "/") { s = s.slice(0, s.length - 1); }
+  if (s.charAt(0) === "/") {
+    const slash: number = s.lastIndexOf("/");
+    if (slash >= 0 && slash + 1 < s.length) { return s.slice(slash + 1); }
+    return "archive";
+  }
+  while (s.length >= 2 && s.slice(0, 2) === "./") { s = s.slice(2); }
+  while (s.length > 1 && s.charAt(s.length - 1) === "/") { s = s.slice(0, s.length - 1); }
+  if (s === ".") { return ""; }
+  return s;
+}
+
+fn addEntry(res: WalkResult, abs: string, rel: string): void {
+  const st = fs.lstat(abs);
+  const mode: number = st.mode % 4096;
+  const mtime: number = st.mtimeMs / 1000;
+  if (st.isSymbolicLink) {
+    const l: LinkSpec = { path: rel, target: fs.readlink(abs), mtime: mtime };
+    res.tree.links.push(l);
+  } else if (st.isDirectory) {
+    const d: DirSpec = { path: rel, mode: mode, mtime: mtime };
+    res.tree.dirs.push(d);
+  } else if (st.isFile) {
+    const f: FileSpec = { path: rel, data: fs.readFileBytes(abs), mode: mode, mtime: mtime };
+    res.tree.files.push(f);
+  } else {
+    res.skipped = res.skipped + 1;
+  }
+}
+
+fn walkDir(res: WalkResult, abs: string, rel: string): void {
+  const entries = fs.readdir(abs, { withFileTypes: true });
+  for (const e of entries) {
+    const childAbs: string = abs + "/" + e.name;
+    const childRel: string = rel === "" ? e.name : rel + "/" + e.name;
+    if (e.isDirectory) {
+      addEntry(res, childAbs, childRel);
+      walkDir(res, childAbs, childRel);
+    } else {
+      addEntry(res, childAbs, childRel);
+    }
+  }
+}
+
+// Collect every input path: a file, a directory (walked recursively) or a
+// symlink. Symlinks are stored as links, never followed, so a link to a
+// directory does not pull the directory in twice.
+export fn collect(inputs: string[]): WalkResult {
+  const files: FileSpec[] = [];
+  const dirs: DirSpec[] = [];
+  const links: LinkSpec[] = [];
+  const tree: TreeSpec = { files: files, dirs: dirs, links: links };
+  const res: WalkResult = { tree: tree, skipped: 0 };
+  for (const input of inputs) {
+    const root: string = storedRoot(input);
+    if (root !== "") { addEntry(res, input, root); }
+    const st = fs.lstat(input);
+    if (st.isDirectory) { walkDir(res, input, root); }
+  }
+  return res;
+}
