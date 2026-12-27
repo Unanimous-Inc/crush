@@ -113,3 +113,15 @@ for any file.
 Historical rows, before the BWT engine and while the reference branch still
 built: LZ alone gave 217,666 bytes (4.82x) in 1.62 s on the same recipe, and
 the Rust oracle at level 1 gave 178,137 bytes (5.89x) in 0.050 s.
+
+Deflate recompression (`crush z`) on the same 1 MiB slice, single-threaded,
+load 12-13, outputs checked with Python's `gzip` and `zipfile`:
+
+| input | before | after | time |
+|---|---|---|---|
+| gzip, zlib level 1 | 342,608 | 223,753 (1.53x smaller) | 1.47 s |
+| gzip, zlib level 6 | 222,758 | refused: no smaller rewrite | 1.11 s |
+| zip, one level-1 and one level-6 entry | 565,536 | 446,679 (1 of 2 entries rewritten) | 2.63 s |
+
+The level-6 gzip is refused because the encoder does not beat zlib's level 6
+on this text; the level-1 stream is what recompression is for.
