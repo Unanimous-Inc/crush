@@ -22,17 +22,21 @@ make test       # the CLI round trip and tree test, the library test, the rANS, 
 
 ```
 crush a <path>... [-o out.cr]    archive files and directories (default output: <path>.cr for one path, out.cr for several)
-crush x <archive.cr> [-o dir]    extract
-crush l [-v] <archive.cr>        list what an archive holds (-v: each block's engine)
+crush x <archive.cr> [-o dir] [-i path]...   extract (with -i: only the matching files)
+crush l [-v] [-i path]... <archive.cr>        list what an archive holds (-v: each block's engine)
 crush t <archive.cr>             test an archive's integrity
 crush z <file> [-o out]          recompress the deflate streams in a gzip or zip (default output: <file>.crush)
 ```
 
-Flags for `crush a`:
+Flags:
 
 | flag | meaning |
 |---|---|
 | `-o PATH` | output path |
+| `-i PATH` | with `x` or `l`: only entries matching PATH (a file exactly, or a folder and everything under it); repeatable |
+| `-f` | overwrite an existing output archive (`a`, `z`) or existing files on extraction (`x`) |
+| `-q` | print no summary lines |
+| `--` | the rest of the arguments are paths, even if they start with `-` |
 | `--engine NAME` | `auto` (default: the smaller of LZ and BWT per block), `lz`, `bwt` or `store` |
 | `--block-shift N` | log2 of the average block size, clamped to 16..28 (default 19) |
 | `--no-dedup` | store repeated blocks again instead of referencing them |
@@ -55,6 +59,9 @@ import { compress, extract, list, verify } from "crush";
 | `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
 | `extract(blob: number[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
 | `list(blob: number[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
+| `matches(path: string, filters: string[]): boolean` | whether a path matches a filter: the same path, or a folder prefix (`dir` or `dir/` matches `dir/a` and `dir/sub/b`, not `dir2/a`); `.` or `""` matches everything |
+| `listSelected(blob: number[], filters: string[]): FileInfo[]` | the files matching the filters, without decoding a block |
+| `extractSelected(blob: number[], filters: string[]): Entry[]` | the files matching the filters, decoding only their blocks |
 | `dirs(blob: number[]): DirInfo[]` | `{ path, mode, mtime }` for every directory |
 | `links(blob: number[]): LinkInfo[]` | `{ path, target, mtime }` for every symlink |
 | `verify(blob: number[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
@@ -98,6 +105,11 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   does not shrink a block stores it), `--block-shift N` sets the average
   block size (clamped 16..28, recorded in the header), and `--no-dedup` stores
   repeated blocks again. The library takes the same three in `Options`.
+* Selective extraction and listing: `crush l -i PATH` and `crush x -i PATH`
+  take a file or a folder (repeatable), decode only the matching files' blocks
+  and write nothing else. `crush a`, `crush x` and `crush z` refuse to
+  overwrite an existing output without `-f`, `-q` silences the summary lines,
+  and `--` ends the flags.
 * Deflate recompression (`crush z`, `src/deflate.tdm`, `src/gzip.tdm`,
   `src/zip.tdm`): a gzip member's deflate body or a zip entry's deflate body
   is inflated, re-deflated smaller (hash-chain LZ77 with lazy matching and
@@ -117,9 +129,8 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   unchanged. A zip64 entry whose size or offset is past 4 GiB is written with
   zip64 extra fields but has not been exercised at that size (the rewrite
   holds the archive in memory).
-* Selective extraction (`-i`), overwrite control (`-f`), progress and worker
-  threads: the tandem build is single-threaded and has no `-i`, `-f`, `-p` or
-  `-q` flags yet.
+* Progress (`-p`) and worker threads: the tandem build is single-threaded and
+  has no `-p` flag yet.
 * Hard links are stored as two ordinary files; ownership (uid/gid) is not
   stored; a symlink's own mtime is not restored on extraction.
 
