@@ -1,11 +1,12 @@
 # crush
 
 A lossless compressor, written in tandem: its own container, an LZ engine, a
-BWT engine, a per-block chooser, and a command line. The roadmap (deflate
-recompression, rANS literals) is on `ref/rust-reference`, which holds the Rust
-implementation the port started from — a reference to port from, never an
-alternative build. That branch does not build as committed; the tandem BWT
-stream is pinned against an independent Python port instead (see
+BWT engine, a per-block chooser, deflate recompression for gzip and zip
+archives, and a command line. The roadmap (rANS literals, content-defined
+block cuts) is on `ref/rust-reference`, which holds the Rust implementation
+the port started from — a reference to port from, never an alternative build.
+That branch does not build as committed; the tandem BWT stream is pinned
+against an independent Python port instead (see
 [docs/FORMAT.md](docs/FORMAT.md#bwt-payload)).
 
 Version 0.2.0.
@@ -14,7 +15,7 @@ Version 0.2.0.
 
 ```sh
 make            # tandem build src/main.tdm -o bin/crush
-make test       # the CLI round trip, the library test, the rANS self test and the BWT engine test
+make test       # the CLI round trip, the library test, the rANS self test, the BWT engine test and the deflate test
 ```
 
 ```
@@ -22,6 +23,7 @@ crush a <file> [-o out.cr]       archive (default output: <file>.cr)
 crush x <archive.cr> [-o dir]    extract
 crush l [-v] <archive.cr>        list what an archive holds (-v: each block's engine)
 crush t <archive.cr>             test an archive's integrity
+crush z <file> [-o out]          recompress the deflate streams in a gzip or zip (default output: <file>.crush)
 ```
 
 ## Use it as a library
@@ -60,10 +62,20 @@ import { compress, extract, list, verify } from "crush";
   the engine and sizes of every block.
 * Fixed-size 256 KiB blocks; identical blocks (same CRC and length) are stored
   once and referenced.
+* Deflate recompression (`crush z`, `src/deflate.tdm`, `src/gzip.tdm`,
+  `src/zip.tdm`): a gzip member's deflate body or a zip entry's deflate body
+  is inflated, re-deflated smaller (hash-chain LZ77 with lazy matching and
+  package-merge Huffman codes), and kept only when the new stream is smaller
+  and inflates back to the same bytes. The gzip header and CRC/length trailer
+  and the zip names, extra fields, comments, times and attributes are kept, so
+  the rewritten archive still unpacks to the same files. Spec:
+  [docs/FORMAT.md](docs/FORMAT.md#deflate-recompression).
 
 ## What is not there yet
 
-* Deflate recompression (`crush z`): only in the Rust reference.
+* Deflate recompression covers single-member gzip and zip archives; zip64
+  archives and multi-member gzip are refused, and encrypted zip entries are
+  copied through unchanged.
 * Content-defined block cuts: the tandem build cuts at a fixed 256 KiB.
 * Multiple files and directories in one archive, symlinks, modes and times:
   one file per archive for now.
@@ -102,3 +114,15 @@ for any file.
 Historical rows, before the BWT engine and while the reference branch still
 built: LZ alone gave 217,666 bytes (4.82x) in 1.62 s on the same recipe, and
 the Rust oracle at level 1 gave 178,137 bytes (5.89x) in 0.050 s.
+
+Deflate recompression (`crush z`) on the same 1 MiB slice, single-threaded,
+load 12-13, outputs checked with Python's `gzip` and `zipfile`:
+
+| input | before | after | time |
+|---|---|---|---|
+| gzip, zlib level 1 | 342,608 | 223,753 (1.53x smaller) | 1.47 s |
+| gzip, zlib level 6 | 222,758 | refused: no smaller rewrite | 1.11 s |
+| zip, one level-1 and one level-6 entry | 565,536 | 446,679 (1 of 2 entries rewritten) | 2.63 s |
+
+The level-6 gzip is refused because the encoder does not beat zlib's level 6
+on this text; the level-1 stream is what recompression is for.

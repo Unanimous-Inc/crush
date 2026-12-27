@@ -1,0 +1,49 @@
+#!/bin/sh
+# The deflate engine's test: inflate/deflate round trips, gzip and zip
+# recompression, and the CLI's z command checked with Python's gzip and zipfile.
+set -eu
+TANDEM=${TANDEM:-tandem}
+BIN=${1:-bin/crush}
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+"$TANDEM" build tests/deflate.tdm -o "$T/deflate-test"
+"$T/deflate-test"
+if [ ! -x "$BIN" ]; then
+  "$TANDEM" build src/main.tdm -o "$BIN"
+fi
+python3 - "$T" <<'PY'
+import sys, gzip, zipfile, io, os
+t = sys.argv[1]
+text = (b"the quick brown fox jumps over the lazy dog, again and again. " * 40) + open('src/crush.tdm','rb').read()
+open(os.path.join(t, 'plain.bin'), 'wb').write(text)
+open(os.path.join(t, 'in.gz'), 'wb').write(gzip.compress(text, compresslevel=1, mtime=0))
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, 'w') as z:
+    z.writestr(zipfile.ZipInfo('a.txt'), text, compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
+    z.writestr(zipfile.ZipInfo('b.bin'), b'stored bytes here', compress_type=zipfile.ZIP_STORED)
+open(os.path.join(t, 'in.zip'), 'wb').write(buf.getvalue())
+PY
+"$BIN" z "$T/in.gz" -o "$T/out.gz"
+"$BIN" z "$T/in.zip" -o "$T/out.zip"
+python3 - "$T" <<'PY'
+import sys, gzip, zipfile, os
+t = sys.argv[1]
+plain = open(os.path.join(t, 'plain.bin'), 'rb').read()
+gz_in = os.path.getsize(os.path.join(t, 'in.gz'))
+gz_out = os.path.getsize(os.path.join(t, 'out.gz'))
+assert gz_out < gz_in, (gz_in, gz_out)
+assert gzip.decompress(open(os.path.join(t, 'out.gz'), 'rb').read()) == plain
+z_in = os.path.getsize(os.path.join(t, 'in.zip'))
+z_out = os.path.getsize(os.path.join(t, 'out.zip'))
+assert z_out < z_in, (z_in, z_out)
+with zipfile.ZipFile(os.path.join(t, 'out.zip')) as z:
+    assert z.testzip() is None
+    assert z.read('a.txt') == plain
+    assert z.read('b.bin') == b'stored bytes here'
+print('deflate cli ok: gzip', gz_in, '->', gz_out, 'zip', z_in, '->', z_out)
+PY
+printf 'plain text, not an archive\n' > "$T/plain.txt"
+if "$BIN" z "$T/plain.txt" -o "$T/out.bad" 2>/dev/null; then
+  echo "crush z accepted a non-archive" >&2
+  exit 1
+fi

@@ -1,6 +1,6 @@
 entry: src/crush.tdm
 deps: []
-targets[4]:
+targets[5]:
   - name: crush
     kind: binary
     sources[1]: src/main.tdm
@@ -15,6 +15,10 @@ targets[4]:
   - name: bwt-tests
     kind: test
     sources[1]: tests/bwt.tdm
+    roots[2]: src,tests
+  - name: deflate-tests
+    kind: test
+    sources[1]: tests/deflate.tdm
     roots[2]: src,tests
 profiles[2]:
   - name: dev
