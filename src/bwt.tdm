@@ -34,19 +34,29 @@ fn bwtFill(n: number, v: number): number[] {
 // every suffix in ascending order.
 export fn suffixArrayU32(s: number[]): number[] {
   const n: number = s.length;
-  const sa: number[] = [];
-  const rank: number[] = [];
-  for (let i: number = 0; i < n; i++) { sa.push(i); rank.push(s[i]); }
+  const sa: number[] = bwtFill(n, 0);
+  const rank: number[] = bwtFill(n, 0);
   const tmp: number[] = bwtFill(n, 0);
   const r: number[] = bwtFill(n, 0);
-  const cnt: number[] = bwtFill(n + 2, 0);
+  const cntSize: number = n + 2 > 258 ? n + 2 : 258;
+  const cnt: number[] = bwtFill(cntSize, 0);
+  // Sort by the first rank (0..256) before doubling: the loop below assumes
+  // sa is already in rank order.
+  for (let i: number = 0; i < n; i++) { cnt[s[i]] = cnt[s[i]] + 1; }
+  for (let j: number = 1; j < 258; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+  for (let i: number = n - 1; i >= 0; i--) {
+    const c: number = s[i];
+    cnt[c] = cnt[c] - 1;
+    sa[cnt[c]] = i;
+  }
+  let classes: number = 1;
+  rank[sa[0]] = 0;
+  for (let j: number = 1; j < n; j++) {
+    if (s[sa[j]] !== s[sa[j - 1]]) { classes = classes + 1; }
+    rank[sa[j]] = classes - 1;
+  }
   let k: number = 1;
-  while (true) {
-    let classes: number = 1;
-    for (let i: number = 1; i < n; i++) {
-      if (rank[sa[i]] !== rank[sa[i - 1]]) { classes = classes + 1; }
-    }
-    if (classes === n) { break; }
+  while (classes < n) {
     const maxk: number = classes + 1;
     for (let j: number = 0; j < maxk; j++) { cnt[j] = 0; }
     for (let i: number = 0; i < n; i++) {
@@ -74,14 +84,17 @@ export fn suffixArrayU32(s: number[]): number[] {
       sa[cnt[key]] = idx;
     }
     r[sa[0]] = 0;
+    let newClasses: number = 1;
     for (let j: number = 1; j < n; j++) {
       const a: number = sa[j];
       const b: number = sa[j - 1];
       const ka: number = a + k < n ? rank[a + k] + 1 : 0;
       const kb: number = b + k < n ? rank[b + k] + 1 : 0;
-      r[a] = r[b] + (rank[a] !== rank[b] || ka !== kb ? 1 : 0);
+      if (rank[a] !== rank[b] || ka !== kb) { newClasses = newClasses + 1; }
+      r[a] = newClasses - 1;
     }
     for (let i: number = 0; i < n; i++) { rank[i] = r[i]; }
+    classes = newClasses;
     k = k * 2;
     if (k >= n) { break; }
   }
