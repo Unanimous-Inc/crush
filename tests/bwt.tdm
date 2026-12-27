@@ -36,7 +36,7 @@ fn text(n: number): number[] {
   const out: number[] = [];
   let x: number = 2654435769;
   while (out.length < n) {
-    x = (x * 1103515245 + 12345) % 2147483648;
+    x = (x * 1103515 + 12345) % 2147483648;
     const w: string = words[Math.floor(x / 65536) % words.length];
     for (let i: number = 0; i < w.length; i++) { out.push(w.charCodeAt(i) & 0xFF); }
     out.push(32);
