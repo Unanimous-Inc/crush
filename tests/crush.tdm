@@ -1,5 +1,5 @@
 // The library surface, through the same import a consumer's package uses.
-import { compress, extract, list, verify } from "../src/crush.tdm";
+import { compress, extract, list, verify, blocks, kindName } from "../src/crush.tdm";
 
 const data: number[] = [];
 let x: number = 12345;
@@ -34,5 +34,66 @@ assert(threw);
 
 const empty: number[] = compress([], "empty");
 assert(extract(empty)[0].data.length === 0);
+
+// The block table reports what the archive holds: one record per block, raw
+// sizes summing to the file, and a known engine name.
+const infoBlocks = blocks(blob);
+let rawSum: number = 0;
+for (const b of infoBlocks) {
+  rawSum = rawSum + b.rawSize;
+  assert(kindName(b.kind) !== "unknown");
+}
+assert(rawSum === data.length);
+
+// The chooser: skewed letters have order-0 statistics that BWT codes better
+// than LZ's short matches, so the block is BWT and the archive still verifies.
+const skew: number[] = [];
+let sx: number = 987654321;
+for (let i: number = 0; i < 64000; i++) {
+  sx = (sx * 1103515245 + 12345) % 2147483648;
+  const r: number = Math.floor(sx / 65536) % 100;
+  if (r < 45) { skew.push(97); }
+  else if (r < 70) { skew.push(98); }
+  else if (r < 85) { skew.push(99); }
+  else if (r < 94) { skew.push(100); }
+  else if (r < 98) { skew.push(101); }
+  else { skew.push(102); }
+}
+const skewBlob: number[] = compress(skew, "skew.txt");
+const skewBlocks = blocks(skewBlob);
+assert(skewBlocks.length === 1);
+assert(skewBlocks[0].kind === 3);
+assert(kindName(skewBlocks[0].kind) === "bwt");
+assert(skewBlocks[0].rawSize === skew.length);
+assert(skewBlocks[0].encSize < skew.length);
+assert(verify(skewBlob));
+const skewOut = extract(skewBlob);
+assert(skewOut[0].data.length === skew.length);
+for (let i: number = 0; i < skew.length; i++) {
+  if (skewOut[0].data[i] !== skew[i]) { throw new Error("BWT archive differs at " + String(i)); }
+}
+
+// A flipped byte inside the BWT payload is refused, not decoded silently.
+let bwtBad: boolean = false;
+try {
+  const broken: number[] = skewBlob.slice();
+  broken[40] = (broken[40] + 1) % 256;
+  verify(broken);
+} catch (e) { bwtBad = true; }
+assert(bwtBad);
+
+// Random bytes do not shrink under either engine, so the block is stored.
+const rnd: number[] = [];
+let rx: number = 42;
+for (let i: number = 0; i < 4000; i++) {
+  rx = (rx * 1103515245 + 12345) % 2147483648;
+  rnd.push(Math.floor(rx / 65536) % 256);
+}
+const rndBlob: number[] = compress(rnd, "rnd.bin");
+const rndBlocks = blocks(rndBlob);
+assert(rndBlocks.length === 1);
+assert(rndBlocks[0].kind === 1);
+assert(kindName(rndBlocks[0].kind) === "store");
+assert(verify(rndBlob));
 
 println("crush library ok");
