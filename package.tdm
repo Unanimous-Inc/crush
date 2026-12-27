@@ -10,6 +10,7 @@ targets = [
   { name = "crush", kind = "binary", sources = ["src/main.tdm"], roots = ["src"] },
   { name = "lib",   kind = "library", roots = ["src"] },
   { name = "tests", kind = "test",   sources = ["tests/crush.tdm"], roots = ["src", "tests"] },
+  { name = "bwt-tests", kind = "test", sources = ["tests/bwt.tdm"], roots = ["src", "tests"] },
 ]
 
 profiles = [
