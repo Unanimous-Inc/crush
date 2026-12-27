@@ -142,3 +142,90 @@ export fn bwtInverse(bwt: number[], primary: number): number[] {
   }
   return out;
 }
+
+// ------------------------------------------------------------------ MTF/RLE
+
+// Move-to-front: every byte becomes its index in the list of recently seen
+// bytes, which turns the BWT's runs of equal bytes into runs of zeroes.
+export fn mtfEncode(data: number[]): number[] {
+  const table: number[] = [];
+  for (let i: number = 0; i < 256; i++) { table.push(i); }
+  const out: number[] = [];
+  for (let i: number = 0; i < data.length; i++) {
+    const b: number = data[i];
+    let pos: number = 0;
+    while (table[pos] !== b) { pos = pos + 1; }
+    out.push(pos);
+    if (pos > 0) {
+      for (let j: number = pos; j > 0; j--) { table[j] = table[j - 1]; }
+      table[0] = b;
+    }
+  }
+  return out;
+}
+
+export fn mtfDecode(data: number[]): number[] {
+  const table: number[] = [];
+  for (let i: number = 0; i < 256; i++) { table.push(i); }
+  const out: number[] = [];
+  for (let i: number = 0; i < data.length; i++) {
+    const p: number = data[i];
+    const v: number = table[p];
+    out.push(v);
+    if (p > 0) {
+      for (let j: number = p; j > 0; j--) { table[j] = table[j - 1]; }
+      table[0] = v;
+    }
+  }
+  return out;
+}
+
+// A run of z zeroes becomes RUNA/RUNB pairs in bijective base 2; every other
+// MTF index passes through unchanged.
+export fn rleEncode(mtf: number[]): number[] {
+  const out: number[] = [];
+  let i: number = 0;
+  while (i < mtf.length) {
+    if (mtf[i] === 0) {
+      let run: number = 0;
+      while (i < mtf.length && mtf[i] === 0) { run = run + 1; i = i + 1; }
+      let n: number = run;
+      while (n > 0) {
+        if (n % 2 === 1) {
+          out.push(BWT_RUN_A);
+          n = (n - 1) / 2;
+        } else {
+          out.push(BWT_RUN_B);
+          n = (n - 2) / 2;
+        }
+      }
+    } else {
+      out.push(mtf[i]);
+      i = i + 1;
+    }
+  }
+  return out;
+}
+
+export fn rleDecode(syms: number[], n: number): number[] {
+  const out: number[] = [];
+  let i: number = 0;
+  while (i < syms.length && out.length < n) {
+    const s: number = syms[i];
+    if (s === BWT_RUN_A || s === BWT_RUN_B) {
+      let run: number = 0;
+      let weight: number = 1;
+      while (i < syms.length && (syms[i] === BWT_RUN_A || syms[i] === BWT_RUN_B)) {
+        if (syms[i] === BWT_RUN_A) { run = run + weight; } else { run = run + 2 * weight; }
+        weight = weight * 2;
+        i = i + 1;
+        if (run > n) { throw new Error("zero run longer than the block"); }
+      }
+      for (let k: number = 0; k < run; k++) { out.push(0); }
+    } else {
+      out.push(s);
+      i = i + 1;
+    }
+  }
+  return out;
+}
