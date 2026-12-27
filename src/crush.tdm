@@ -730,9 +730,22 @@ fn lzDecompress(src: number[], rawLen: number): number[] {
 
 // ------------------------------------------------------------------ blocks
 
-fn compressBlock(data: number[]): number[] {
-  // returns [kind, ...payload]
-  if (data.length < 64) {
+// Code one block with the chosen engine and return [kind, ...payload]. The
+// chooser (ENGINE_AUTO) runs both engines and keeps the smaller payload; a
+// named engine runs only itself. A block that does not shrink under the
+// chosen engine is stored, so an archive is never larger than its content.
+fn compressBlock(data: number[], engine: number): number[] {
+  if (engine === ENGINE_STORE || data.length < 64) {
+    return [KIND_STORED].concat(data);
+  }
+  if (engine === ENGINE_LZ) {
+    const lz: number[] = lzCompress(data);
+    if (lz.length < data.length) { return [KIND_LZ].concat(lz); }
+    return [KIND_STORED].concat(data);
+  }
+  if (engine === ENGINE_BWT) {
+    const bwt: number[] = bwtCompress(data);
+    if (bwt.length < data.length) { return [KIND_BWT].concat(bwt); }
     return [KIND_STORED].concat(data);
   }
   const lz: number[] = lzCompress(data);
@@ -923,7 +936,7 @@ fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, 
       rec.recLen = bytes.length;
       for (let i: number = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
     } else {
-      const coded: number[] = compressBlock(raw);
+      const coded: number[] = compressBlock(raw, ENGINE_AUTO);
       rec.kind = coded[0];
       const payload: number[] = coded.slice(1);
       const bytes: number[] = makeRecord(rec.kind, raw.length, crc, 0, payload);
