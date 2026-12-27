@@ -1,0 +1,99 @@
+// The BWT engine: suffix sort, move-to-front, zero-run coding, rANS.
+//
+// A block is split into pieces of at most 1 MiB, each sorted on its own (the
+// sort is the slow part, and a piece's own statistics are what the entropy
+// stage wants anyway). For each piece:
+//
+//   suffix array (prefix doubling) -> BWT + primary index -> MTF -> zero runs
+//     -> rANS with four contexts (the previous symbol's bucket)
+//
+// Zero runs are written as RUNA / RUNB pairs in bijective base 2, as bzip2
+// does, and the rest is an MTF index 1..255. The stream layout follows the
+// Rust reference on ref/rust-reference, with one correction: the reference
+// declares 257 symbols while RUNB is 257, so the tables here have 258 entries.
+
+const BWT_SCALE_BITS: number = 12;
+const BWT_SCALE: number = 4096;
+const BWT_RANS_L: number = 8388608;
+const BWT_SYMS: number = 258;
+const BWT_RUN_A: number = 256;
+const BWT_RUN_B: number = 257;
+const BWT_NCTX: number = 4;
+const BWT_PIECE: number = 1048576;
+
+fn bwtFill(n: number, v: number): number[] {
+  const a: number[] = [];
+  for (let i: number = 0; i < n; i++) { a.push(v); }
+  return a;
+}
+
+// ------------------------------------------------------------- suffix array
+
+// Suffix array of s by prefix doubling with counting sort. s holds ranks
+// 0..256 where 0 is the unique sentinel; the answer is the start offset of
+// every suffix in ascending order.
+export fn suffixArrayU32(s: number[]): number[] {
+  const n: number = s.length;
+  const sa: number[] = [];
+  const rank: number[] = [];
+  for (let i: number = 0; i < n; i++) { sa.push(i); rank.push(s[i]); }
+  const tmp: number[] = bwtFill(n, 0);
+  const r: number[] = bwtFill(n, 0);
+  const cnt: number[] = bwtFill(n + 2, 0);
+  let k: number = 1;
+  while (true) {
+    let classes: number = 1;
+    for (let i: number = 1; i < n; i++) {
+      if (rank[sa[i]] !== rank[sa[i - 1]]) { classes = classes + 1; }
+    }
+    if (classes === n) { break; }
+    const maxk: number = classes + 1;
+    for (let j: number = 0; j < maxk; j++) { cnt[j] = 0; }
+    for (let i: number = 0; i < n; i++) {
+      const idx: number = sa[i];
+      const key: number = idx + k < n ? rank[idx + k] + 1 : 0;
+      cnt[key] = cnt[key] + 1;
+    }
+    for (let j: number = 1; j < maxk; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+    for (let i: number = n - 1; i >= 0; i--) {
+      const idx: number = sa[i];
+      const key: number = idx + k < n ? rank[idx + k] + 1 : 0;
+      cnt[key] = cnt[key] - 1;
+      tmp[cnt[key]] = idx;
+    }
+    for (let j: number = 0; j < maxk; j++) { cnt[j] = 0; }
+    for (let i: number = 0; i < n; i++) {
+      const idx: number = tmp[i];
+      cnt[rank[idx]] = cnt[rank[idx]] + 1;
+    }
+    for (let j: number = 1; j < maxk; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+    for (let i: number = n - 1; i >= 0; i--) {
+      const idx: number = tmp[i];
+      const key: number = rank[idx];
+      cnt[key] = cnt[key] - 1;
+      sa[cnt[key]] = idx;
+    }
+    r[sa[0]] = 0;
+    for (let j: number = 1; j < n; j++) {
+      const a: number = sa[j];
+      const b: number = sa[j - 1];
+      const ka: number = a + k < n ? rank[a + k] + 1 : 0;
+      const kb: number = b + k < n ? rank[b + k] + 1 : 0;
+      r[a] = r[b] + (rank[a] !== rank[b] || ka !== kb ? 1 : 0);
+    }
+    for (let i: number = 0; i < n; i++) { rank[i] = r[i]; }
+    k = k * 2;
+    if (k >= n) { break; }
+  }
+  return sa;
+}
+
+// Suffix array of data with a unique sentinel appended: ranks start at
+// byte + 1 and the sentinel gets 0, so it sorts before every byte even when
+// the data contains zeroes.
+export fn suffixArrayWithSentinel(data: number[]): number[] {
+  const s: number[] = [];
+  for (let i: number = 0; i < data.length; i++) { s.push(data[i] + 1); }
+  s.push(0);
+  return suffixArrayU32(s);
+}
