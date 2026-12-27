@@ -78,6 +78,29 @@ export fn isZip(data: number[]): boolean {
   return findEocd(data) >= 0;
 }
 
+// The extra field without any zip64 field: the sizes and offsets in the old
+// one are stale once the entry is rewritten, so a fresh one is added when the
+// new values need it. A malformed tail is copied through rather than refused.
+fn withoutZip64(extra: number[]): number[] {
+  const out: number[] = [];
+  let pos: number = 0;
+  while (pos + 4 <= extra.length) {
+    const id: number = rd16(extra, pos);
+    const sz: number = rd16(extra, pos + 2);
+    const end: number = pos + 4 + sz;
+    if (end > extra.length) {
+      for (let i: number = pos; i < extra.length; i++) { out.push(extra[i]); }
+      return out;
+    }
+    if (id !== 1) {
+      for (let i: number = pos; i < end; i++) { out.push(extra[i]); }
+    }
+    pos = end;
+  }
+  for (let i: number = pos; i < extra.length; i++) { out.push(extra[i]); }
+  return out;
+}
+
 // The zip64 extra field (header id 1) carries the real values of the fields
 // that are 0xFFFFFFFF in the fixed header, in a fixed order: uncompressed
 // size, compressed size, local header offset, disk start.
@@ -174,6 +197,7 @@ export fn recompressZip(data: number[]): ZipResult {
   const out: number[] = [];
   let rewritten: number = 0;
   const newOffsets: number[] = [];
+  const newSizes: number[] = [];
   for (let i: number = 0; i < ents.length; i++) {
     const e: ZipEnt = ents[i];
     const lh: number = e.offset;
@@ -228,47 +252,76 @@ export fn recompressZip(data: number[]): ZipResult {
       payload = best;
       rewritten = rewritten + 1;
     }
+    const extraOut: number[] = withoutZip64(e.extra);
+    const bigUsize: boolean = e.usize >= 0xFFFFFFFF;
+    const bigCsize: boolean = payload.length >= 0xFFFFFFFF;
+    const bigLocal: boolean = bigUsize || bigCsize;
+    let localExtra: number[] = extraOut;
+    if (bigLocal) {
+      localExtra = extraOut.slice();
+      const z: number[] = [];
+      if (bigUsize) { w64(z, e.usize); }
+      if (bigCsize) { w64(z, payload.length); }
+      w16(localExtra, 1);
+      w16(localExtra, z.length);
+      for (let k: number = 0; k < z.length; k++) { localExtra.push(z[k]); }
+    }
     newOffsets.push(out.length);
+    newSizes.push(payload.length);
     w32(out, 0x04034b50);
-    w16(out, 20);
+    w16(out, bigLocal ? 45 : 20);
     w16(out, e.flags & 65527);
     w16(out, e.method);
     w16(out, e.time);
     w16(out, e.date);
     w32(out, e.crc);
-    w32(out, payload.length);
-    w32(out, e.usize);
+    w32(out, bigCsize ? 0xFFFFFFFF : payload.length);
+    w32(out, bigUsize ? 0xFFFFFFFF : e.usize);
     w16(out, e.name.length);
-    w16(out, e.extra.length);
+    w16(out, localExtra.length);
     for (let k: number = 0; k < e.name.length; k++) { out.push(e.name[k]); }
-    for (let k: number = 0; k < e.extra.length; k++) { out.push(e.extra[k]); }
+    for (let k: number = 0; k < localExtra.length; k++) { out.push(localExtra[k]); }
     for (let k: number = 0; k < payload.length; k++) { out.push(payload[k]); }
   }
   const cdStart: number = out.length;
   for (let i: number = 0; i < ents.length; i++) {
     const e: ZipEnt = ents[i];
+    const csize: number = newSizes[i];
+    const extraOut: number[] = withoutZip64(e.extra);
+    const bigUsize: boolean = e.usize >= 0xFFFFFFFF;
+    const bigCsize: boolean = csize >= 0xFFFFFFFF;
+    const bigOff: boolean = newOffsets[i] >= 0xFFFFFFFF;
+    const bigCd: boolean = bigUsize || bigCsize || bigOff;
+    let cdExtra: number[] = extraOut;
+    if (bigCd) {
+      cdExtra = extraOut.slice();
+      const z: number[] = [];
+      if (bigUsize) { w64(z, e.usize); }
+      if (bigCsize) { w64(z, csize); }
+      if (bigOff) { w64(z, newOffsets[i]); }
+      w16(cdExtra, 1);
+      w16(cdExtra, z.length);
+      for (let k: number = 0; k < z.length; k++) { cdExtra.push(z[k]); }
+    }
     w32(out, 0x02014b50);
     w16(out, e.madeBy);
-    w16(out, e.need);
+    w16(out, bigCd ? 45 : e.need);
     w16(out, e.flags & 65527);
     w16(out, e.method);
     w16(out, e.time);
     w16(out, e.date);
     w32(out, e.crc);
-    let nxt: number = cdStart;
-    if (i + 1 < ents.length) { nxt = newOffsets[i + 1]; }
-    const csize: number = nxt - newOffsets[i] - 30 - e.name.length - e.extra.length;
-    w32(out, csize);
-    w32(out, e.usize);
+    w32(out, bigCsize ? 0xFFFFFFFF : csize);
+    w32(out, bigUsize ? 0xFFFFFFFF : e.usize);
     w16(out, e.name.length);
-    w16(out, e.extra.length);
+    w16(out, cdExtra.length);
     w16(out, e.comment.length);
     w16(out, 0);
     w16(out, 0);
     w32(out, e.attr);
-    w32(out, newOffsets[i]);
+    w32(out, bigOff ? 0xFFFFFFFF : newOffsets[i]);
     for (let k: number = 0; k < e.name.length; k++) { out.push(e.name[k]); }
-    for (let k: number = 0; k < e.extra.length; k++) { out.push(e.extra[k]); }
+    for (let k: number = 0; k < cdExtra.length; k++) { out.push(cdExtra[k]); }
     for (let k: number = 0; k < e.comment.length; k++) { out.push(e.comment[k]); }
   }
   const cdLen: number = out.length - cdStart;
