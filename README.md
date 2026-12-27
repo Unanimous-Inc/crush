@@ -73,8 +73,9 @@ import { compress, extract, list, verify } from "crush";
 
 ## What is not there yet
 
-* Deflate recompression covers single-member gzip and zip archives; zip64,
-  encrypted entries and multi-member gzip are refused.
+* Deflate recompression covers single-member gzip and zip archives; zip64
+  archives and multi-member gzip are refused, and encrypted zip entries are
+  copied through unchanged.
 * Content-defined block cuts: the tandem build cuts at a fixed 256 KiB.
 * Multiple files and directories in one archive, symlinks, modes and times:
   one file per archive for now.

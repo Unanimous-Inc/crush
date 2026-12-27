@@ -173,9 +173,10 @@ strictly smaller than the old one.
 
 The end-of-central-directory record is found by scanning backwards for its
 signature, then the central directory is parsed entry by entry. Zip64
-archives (the 0xFFFF/0xFFFFFFFF markers) and encrypted entries are refused.
-For each entry the local header gives the data offset; a deflated entry
-(method 8, not encrypted) is inflated, checked against the central
+archives (the 0xFFFF/0xFFFFFFFF markers) are refused, and encrypted entries
+are copied through unchanged. For each entry the local header gives the data
+offset; a deflated entry (method 8, not encrypted) is inflated, checked
+against the central
 directory's size and CRC-32, re-deflated, and the new body is kept only when
 it is smaller than the old one and inflates back to the same bytes. Every
 entry is then written out with a fresh local header (sizes written in the
