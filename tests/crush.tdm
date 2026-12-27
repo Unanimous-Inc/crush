@@ -1,5 +1,5 @@
 // The library surface, through the same import a consumer's package uses.
-import { compress, extract, list, dirs, links, verify, blocks, kindName } from "../src/crush.tdm";
+import { compress, compressFiles, compressTree, extract, list, dirs, links, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, TreeSpec } from "../src/crush.tdm";
 
 const data: number[] = [];
 let x: number = 12345;
@@ -114,5 +114,88 @@ assert(verify(rndBlob));
 const uniBlob: number[] = compress([1, 2, 3], "caf\u00e9/\u65e5\u672c.txt");
 assert(list(uniBlob)[0].path === "caf\u00e9/\u65e5\u672c.txt");
 assert(extract(uniBlob)[0].path === "caf\u00e9/\u65e5\u672c.txt");
+
+// Multi-file archives: paths, modes and times round-trip, files sort by
+// (extension, path), and identical blocks are stored once across files.
+const big: number[] = [];
+let bx: number = 12345;
+for (let i: number = 0; i < 300000; i++) {
+  bx = (bx * 1103515 + 12345) % 2147483648;
+  big.push(Math.floor(bx / 65536) % 256);
+}
+const shifted: number[] = [];
+for (let i: number = 0; i < 1000; i++) { shifted.push(9); }
+for (let i: number = 0; i < big.length; i++) { shifted.push(big[i]); }
+const f1: FileSpec = { path: "b.txt", data: big, mode: 420, mtime: 1700000000.5 };
+const f2: FileSpec = { path: "a.txt", data: big, mode: 384, mtime: 1600000000 };
+const f3: FileSpec = { path: "dir/c.bin", data: shifted, mode: 493, mtime: 1500000000 };
+const d1: DirSpec = { path: "dir", mode: 493, mtime: 1400000000 };
+const l1: LinkSpec = { path: "dir/link", target: "c.bin", mtime: 1300000000 };
+const tree: TreeSpec = { files: [f1, f2, f3], dirs: [d1], links: [l1] };
+const multi: number[] = compressTree(tree);
+const infos = list(multi);
+assert(infos.length === 3);
+// sorted by extension then path: .bin before .txt, a.txt before b.txt
+assert(infos[0].path === "dir/c.bin");
+assert(infos[1].path === "a.txt");
+assert(infos[2].path === "b.txt");
+assert(infos[1].mode === 384);
+assert(infos[1].mtime === 1600000000);
+assert(infos[2].mode === 420);
+assert(infos[2].mtime === 1700000000.5);
+assert(infos[0].size === shifted.length);
+const ds = dirs(multi);
+assert(ds.length === 1);
+assert(ds[0].path === "dir");
+assert(ds[0].mode === 493);
+assert(ds[0].mtime === 1400000000);
+const ls = links(multi);
+assert(ls.length === 1);
+assert(ls[0].path === "dir/link");
+assert(ls[0].target === "c.bin");
+assert(ls[0].mtime === 1300000000);
+const out = extract(multi);
+assert(out.length === 3);
+assert(out[0].path === "dir/c.bin");
+assert(out[1].path === "a.txt");
+assert(out[2].path === "b.txt");
+assert(out[1].mode === 384);
+assert(out[2].mtime === 1700000000.5);
+for (let i: number = 0; i < shifted.length; i++) {
+  if (out[0].data[i] !== shifted[i]) { throw new Error("shifted file differs at " + String(i)); }
+}
+for (let i: number = 0; i < big.length; i++) {
+  if (out[1].data[i] !== big[i]) { throw new Error("a.txt differs at " + String(i)); }
+  if (out[2].data[i] !== big[i]) { throw new Error("b.txt differs at " + String(i)); }
+}
+// b.txt repeats a.txt block for block, and the shifted copy shares the
+// original's second block: three of the six blocks are references.
+const mb = blocks(multi);
+assert(mb.length === 6);
+let refs: number = 0;
+for (const blk of mb) {
+  if (blk.kind === 4) {
+    refs = refs + 1;
+    assert(kindName(blk.kind) === "dup");
+    assert(blk.target < mb.length);
+  }
+}
+assert(refs === 3);
+assert(verify(multi));
+
+// The same tree in another order gives the same archive: the index sorts.
+const tree2: TreeSpec = { files: [f3, f1, f2], dirs: [d1], links: [l1] };
+const multi2: number[] = compressTree(tree2);
+assert(multi.length === multi2.length);
+for (let i: number = 0; i < multi.length; i++) {
+  if (multi[i] !== multi2[i]) { throw new Error("archive depends on input order at " + String(i)); }
+}
+
+// compressFiles is the files-only form of the same call.
+const two: number[] = compressFiles([f2, f1]);
+assert(list(two).length === 2);
+assert(dirs(two).length === 0);
+assert(links(two).length === 0);
+assert(verify(two));
 
 println("crush library ok");

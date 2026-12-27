@@ -54,6 +54,17 @@ fn crc32c(data: number[]): number {
   return (crcUpdate(0xFFFFFFFF, data, 0, data.length) ^ 0xFFFFFFFF) >>> 0;
 }
 
+// A second 32-bit hash beside the CRC, so a duplicate block has to match two
+// independent hashes and the same length. The multiplier keeps the product
+// under 2^53, where tandem's doubles are exact.
+fn hash32(data: number[]): number {
+  let h: number = 2166136261;
+  for (let i: number = 0; i < data.length; i++) {
+    h = ((h ^ data[i]) * 65599) >>> 0;
+  }
+  return h;
+}
+
 // ------------------------------------------------------------------- varints
 
 fn putVarint(out: number[], v: number): void {
@@ -792,6 +803,36 @@ class Archive {
   archiveLen: number = 0;
 }
 
+// The deduplicator's table: a block is a duplicate when its CRC-32C, its
+// second hash and its length all match a block already stored. One 32-bit
+// checksum alone collides once in 2^32 pairs; two hashes plus the length make
+// a false duplicate negligible. The ids are block ids, not table positions:
+// a reference block takes an id without taking a table slot.
+class Seen {
+  crc: number[] = [];
+  hash: number[] = [];
+  len: number[] = [];
+  id: number[] = [];
+}
+
+class Builder {
+  out: number[] = [];
+  files: FileEnt[] = [];
+  dirs: DirEnt[] = [];
+  links: LinkEnt[] = [];
+  blocks: Rec[] = [];
+  seen: Seen = new Seen();
+  contentCrc: number = 0xFFFFFFFF;
+  contentLen: number = 0;
+}
+
+fn findDup(s: Seen, crc: number, hash: number, len: number): number {
+  for (let i: number = 0; i < s.crc.length; i++) {
+    if (s.crc[i] === crc && s.hash[i] === hash && s.len[i] === len) { return s.id[i]; }
+  }
+  return -1;
+}
+
 fn makeRecord(kind: number, rawLen: number, crc: number, target: number, payload: number[]): number[] {
   const out: number[] = [kind];
   putVarint(out, rawLen);
@@ -831,26 +872,26 @@ fn recordPayload(buf: number[], at: number, len: number): number[] {
 // about 256 KiB and a shifted copy of a file cuts at the same places.
 const BLOCK_SHIFT: number = 19;
 
-fn addFileArc(out: number[], pos: number[], files: FileEnt[], blocks: Rec[], data: number[], rel: string,
-                    seenHashes: number[], seenIds: number[], content: number[]): void {
+fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, nanos: number): void {
   const fe: FileEnt = new FileEnt();
   fe.path = rel;
   fe.size = data.length;
+  fe.mode = mode;
+  fe.secs = secs;
+  fe.nanos = nanos;
   const sp: Splitter = splitter(BLOCK_SHIFT);
   let start: number = 0;
   while (start < data.length) {
     const end: number = boundary(data, start, data.length, sp);
     const raw: number[] = data.slice(start, end);
     const crc: number = crc32c(raw);
-    content[0] = crcUpdate(content[0], raw, 0, raw.length);
-    content[1] = content[1] + raw.length;
-    let dup: number = -1;
-    for (let i: number = 0; i < seenHashes.length; i++) {
-      if (seenHashes[i] === crc && seenIds[i] === raw.length) { dup = i; break; }
-    }
-    const id: number = blocks.length;
+    const fp: number = hash32(raw);
+    b.contentCrc = crcUpdate(b.contentCrc, raw, 0, raw.length);
+    b.contentLen = b.contentLen + raw.length;
+    const dup: number = findDup(b.seen, crc, fp, raw.length);
+    const id: number = b.blocks.length;
     const rec: Rec = new Rec();
-    rec.off = pos[0];
+    rec.off = b.out.length;
     rec.rawLen = raw.length;
     rec.crc = crc;
     if (dup >= 0) {
@@ -858,23 +899,24 @@ fn addFileArc(out: number[], pos: number[], files: FileEnt[], blocks: Rec[], dat
       rec.target = dup;
       const bytes: number[] = makeRecord(KIND_REF, raw.length, crc, dup, []);
       rec.recLen = bytes.length;
-      for (let i: number = 0; i < bytes.length; i++) { out.push(bytes[i]); }
+      for (let i: number = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
     } else {
       const coded: number[] = compressBlock(raw);
       rec.kind = coded[0];
       const payload: number[] = coded.slice(1);
       const bytes: number[] = makeRecord(rec.kind, raw.length, crc, 0, payload);
       rec.recLen = bytes.length;
-      for (let i: number = 0; i < bytes.length; i++) { out.push(bytes[i]); }
-      seenHashes.push(crc);
-      seenIds.push(raw.length);
+      for (let i: number = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
+      b.seen.crc.push(crc);
+      b.seen.hash.push(fp);
+      b.seen.len.push(raw.length);
+      b.seen.id.push(id);
     }
-    pos[0] = out.length;
-    blocks.push(rec);
+    b.blocks.push(rec);
     fe.blocks.push(id);
     start = end;
   }
-  files.push(fe);
+  b.files.push(fe);
 }
 
 // Signed integers in the index (a block id delta, an mtime in seconds) are
@@ -1046,7 +1088,7 @@ fn readBlock(buf: number[], a: Archive, id: number): number[] {
 
 // ------------------------------------------------------------------- public
 // The library surface a consumer imports by bare name from this package.
-// Everything above is the codec; these four are the contract.
+// Everything above is the codec; these are the contract.
 
 export interface Entry {
   path: string;
@@ -1074,32 +1116,126 @@ export interface LinkInfo {
   mtime: number;
 }
 
+export interface FileSpec {
+  path: string;
+  data: number[];
+  mode: number;
+  mtime: number;
+}
+
+export interface DirSpec {
+  path: string;
+  mode: number;
+  mtime: number;
+}
+
+export interface LinkSpec {
+  path: string;
+  target: string;
+  mtime: number;
+}
+
+export interface TreeSpec {
+  files: FileSpec[];
+  dirs: DirSpec[];
+  links: LinkSpec[];
+}
+
+// The extension a file sorts by: the part after the last dot of its name,
+// lowercased, or empty when the name has no extension.
+fn extOf(path: string): string {
+  let base: string = path;
+  const slash: number = path.lastIndexOf("/");
+  if (slash >= 0) { base = path.slice(slash + 1); }
+  const dot: number = base.lastIndexOf(".");
+  if (dot <= 0) { return ""; }
+  return base.slice(dot + 1).toLowerCase();
+}
+
+fn cmpPath(a: string, b: string): number {
+  if (a < b) { return -1; }
+  if (a > b) { return 1; }
+  return 0;
+}
+
+fn cmpFileSpec(a: FileSpec, b: FileSpec): number {
+  const ea: string = extOf(a.path);
+  const eb: string = extOf(b.path);
+  if (ea < eb) { return -1; }
+  if (ea > eb) { return 1; }
+  return cmpPath(a.path, b.path);
+}
+
+fn cmpDirSpec(a: DirSpec, b: DirSpec): number {
+  return cmpPath(a.path, b.path);
+}
+
+fn cmpLinkSpec(a: LinkSpec, b: LinkSpec): number {
+  return cmpPath(a.path, b.path);
+}
+
+// Compress a tree into a .cr archive: files with their paths, modes and
+// modification times, plus the directories and symlinks beside them. Files
+// are sorted by (extension, path) so similar content sits together and two
+// runs over the same tree give the same archive; identical blocks are stored
+// once across all the files.
+export fn compressTree(tree: TreeSpec): number[] {
+  crcInit();
+  const b: Builder = new Builder();
+  for (let i: number = 0; i < 6; i++) { b.out.push(MAGIC[i]); }
+  b.out.push(1);
+  b.out.push(BLOCK_SHIFT);
+  putU32(b.out, crc32c(b.out.slice(0, 8)));
+  const files: FileSpec[] = tree.files.slice();
+  files.sort(cmpFileSpec);
+  for (const f of files) {
+    const secs: number = Math.floor(f.mtime);
+    const nanos: number = Math.round((f.mtime - secs) * 1000000000);
+    addFile(b, f.data, f.path, f.mode, secs, nanos);
+  }
+  const dirsIn: DirSpec[] = tree.dirs.slice();
+  dirsIn.sort(cmpDirSpec);
+  for (const d of dirsIn) {
+    const de: DirEnt = new DirEnt();
+    de.path = d.path;
+    de.mode = d.mode;
+    de.secs = Math.floor(d.mtime);
+    de.nanos = Math.round((d.mtime - de.secs) * 1000000000);
+    b.dirs.push(de);
+  }
+  const linksIn: LinkSpec[] = tree.links.slice();
+  linksIn.sort(cmpLinkSpec);
+  for (const l of linksIn) {
+    const le: LinkEnt = new LinkEnt();
+    le.path = l.path;
+    le.target = l.target;
+    le.secs = Math.floor(l.mtime);
+    le.nanos = Math.round((l.mtime - le.secs) * 1000000000);
+    b.links.push(le);
+  }
+  const index: number[] = buildIndex(b.files, b.blocks, b.dirs, b.links);
+  const indexOff: number = b.out.length;
+  for (let i: number = 0; i < index.length; i++) { b.out.push(index[i]); }
+  for (let i: number = 0; i < 4; i++) { b.out.push(TRAILER_MAGIC[i]); }
+  putU64(b.out, indexOff);
+  putU32(b.out, index.length);
+  putU32(b.out, crc32c(index));
+  putU64(b.out, b.contentLen);
+  putU32(b.out, (b.contentCrc ^ 0xFFFFFFFF) >>> 0);
+  return b.out;
+}
+
+// Compress several files into one archive, each with its path, mode and
+// modification time.
+export fn compressFiles(files: FileSpec[]): number[] {
+  const tree: TreeSpec = { files: files, dirs: [], links: [] };
+  return compressTree(tree);
+}
+
 // Compress data into a .cr archive holding one file named name.
 export fn compress(data: number[], name: string): number[] {
-  crcInit();
-  const out: number[] = [];
-  for (let i: number = 0; i < 6; i++) { out.push(MAGIC[i]); }
-  out.push(1);
-  out.push(BLOCK_SHIFT);
-  const hc: number = crc32c(out.slice(0, 8));
-  putU32(out, hc);
-  const pos: number[] = [out.length];
-  const files: FileEnt[] = [];
-  const blocks: Rec[] = [];
-  const seenHashes: number[] = [];
-  const seenIds: number[] = [];
-  const content: number[] = [0xFFFFFFFF, 0];
-  addFileArc(out, pos, files, blocks, data, name, seenHashes, seenIds, content);
-  const index: number[] = buildIndex(files, blocks, [], []);
-  const indexOff: number = out.length;
-  for (let i: number = 0; i < index.length; i++) { out.push(index[i]); }
-  for (let i: number = 0; i < 4; i++) { out.push(TRAILER_MAGIC[i]); }
-  putU64(out, indexOff);
-  putU32(out, index.length);
-  putU32(out, crc32c(index));
-  putU64(out, content[1]);
-  putU32(out, (content[0] ^ 0xFFFFFFFF) >>> 0);
-  return out;
+  const f: FileSpec = { path: name, data: data, mode: 420, mtime: 0 };
+  return compressFiles([f]);
 }
 
 // Every file in the archive, each block checksummed and decoded. Throws when
@@ -1121,7 +1257,8 @@ export fn extract(blob: number[]): Entry[] {
   return out;
 }
 
-// The name and size of every file in the archive, without decoding a block.
+// The name, size, mode and time of every file in the archive, without
+// decoding a block.
 export fn list(blob: number[]): FileInfo[] {
   crcInit();
   const a: Archive = readArchive(blob);
