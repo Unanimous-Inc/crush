@@ -1,0 +1,282 @@
+// The deflate engine, stage by stage: CRC-32, inflate against pinned zlib
+// streams (stored, fixed and dynamic blocks), deflate round trips and the
+// stored fallback, then gzip and zip recompression against pinned archives.
+import {
+  inflate,
+  deflate,
+  crc32Ieee,
+} from "../src/deflate.tdm";
+import { isGzip, recompressGzip } from "../src/gzip.tdm";
+import { isZip, recompressZip } from "../src/zip.tdm";
+
+fn bytesOf(s: string): number[] {
+  const out: number[] = [];
+  for (let i: number = 0; i < s.length; i++) { out.push(s.charCodeAt(i) & 0xFF); }
+  return out;
+}
+
+fn same(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) { return false; }
+  for (let i: number = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) { return false; }
+  }
+  return true;
+}
+
+fn text(n: number): number[] {
+  const words: string[] = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "and", "then"];
+  const out: number[] = [];
+  let x: number = 2654435769;
+  while (out.length < n) {
+    x = (x * 1103515 + 12345) % 2147483648;
+    const w: string = words[Math.floor(x / 65536) % words.length];
+    for (let i: number = 0; i < w.length; i++) { out.push(w.charCodeAt(i) & 0xFF); }
+    out.push(32);
+  }
+  return out.slice(0, n);
+}
+
+// 1. CRC-32 (IEEE) matches the standard check value.
+assert(crc32Ieee(bytesOf("123456789")) === 0xCBF43926);
+assert(crc32Ieee([]) === 0);
+
+// 2. Inflate pinned zlib streams: a stored block, a fixed-Huffman block and a
+// dynamic-Huffman block.
+const storedStream: number[] = [1, 17, 0, 238, 255, 104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111];
+const storedRes = inflate(storedStream);
+assert(same(storedRes.data, bytesOf("hello hello hello")));
+assert(storedRes.used === storedStream.length);
+
+const fixedStream: number[] = [75, 74, 204, 3, 66, 133, 36, 48, 5, 0];
+const fixedRes = inflate(fixedStream);
+assert(same(fixedRes.data, bytesOf("banana banana")));
+assert(fixedRes.used === fixedStream.length);
+
+const dynStream: number[] = [
+  43, 201, 72, 85, 40, 44, 205, 76, 206, 86, 72, 42, 202, 47, 207, 83, 40, 201, 72, 205, 83, 72,
+  204, 75, 81, 72, 201, 79, 87, 200, 73, 172, 170, 132, 136, 164, 229, 87, 40, 128, 48, 68, 17,
+  88, 28, 194, 4, 171, 7, 201, 148, 100, 164, 42, 64, 12, 130, 144, 32, 51, 64, 226, 32, 58, 191,
+  44, 181, 8, 69, 18, 108, 0, 72, 22, 162, 22, 66, 130, 85, 193, 173, 5, 43, 1, 155, 14, 50, 25,
+  164, 22, 98, 33, 68, 45, 200, 212, 172, 210, 220, 130, 98, 136, 27, 33, 76, 144, 94, 136, 34,
+  144, 114, 176, 94, 16, 3, 108, 18, 156, 1, 82, 4, 182, 9, 36, 2, 81, 13, 18, 2, 241, 32, 70,
+  131, 88, 32, 43, 193, 218, 192, 134, 128, 149, 131, 89, 32, 57, 144, 213, 32, 12, 82, 3, 227,
+  131, 85, 128, 9, 176, 46, 144, 129, 96, 245, 16, 243, 33, 174, 3, 203, 128, 52, 128, 48, 68, 8,
+  102, 12, 88, 39, 88, 3, 152, 5, 113, 7, 212, 16, 112, 68, 128, 229, 64, 250, 144, 13, 4, 57, 0,
+  194, 135, 144, 8, 121, 16, 11, 164, 29, 34, 14, 98, 129, 45, 135, 89, 7, 146, 6, 91, 4, 22, 133,
+  40, 2, 25, 6, 194, 32, 57, 136, 227, 64, 60, 176, 2, 16, 3, 172, 28, 164, 31, 44, 2, 209, 2, 22,
+  3, 73, 130, 196, 193, 28, 136, 56, 132, 44, 44, 205, 4, 0, 19, 198, 138, 151, 88, 2, 0, 0,
+];
+const dynRes = inflate(dynStream);
+const dynText: number[] = [];
+const dynWords: number[] = bytesOf("the quick brown fox jumps over the lazy dog. ");
+for (let i: number = 0; i < 8; i++) {
+  for (let k: number = 0; k < dynWords.length; k++) { dynText.push(dynWords[k]); }
+}
+assert(same(dynRes.data, dynText));
+assert(dynRes.used === dynStream.length);
+
+// 3. Deflate round-trips through inflate: text, binary, empty, a single byte
+// and incompressible data (which takes the stored fallback, in more than one
+// block when it is larger than 65535 bytes).
+const samples: number[][] = [];
+samples.push(text(5000));
+const bin: number[] = [];
+for (let i: number = 0; i < 3000; i++) { bin.push((i * 7 + i * i) % 256); }
+samples.push(bin);
+samples.push([]);
+samples.push([65]);
+const rnd: number[] = [];
+let rx: number = 987654321;
+for (let i: number = 0; i < 70000; i++) {
+  rx = (rx * 1103515 + 12345) % 2147483648;
+  rnd.push(Math.floor(rx / 65536) % 256);
+}
+samples.push(rnd);
+for (let s: number = 0; s < samples.length; s++) {
+  const data: number[] = samples[s];
+  const coded: number[] = deflate(data);
+  const back = inflate(coded);
+  if (!same(back.data, data)) { throw new Error("deflate round trip differs for sample " + String(s)); }
+  if (back.used !== coded.length) { throw new Error("deflate stream length disagrees for sample " + String(s)); }
+}
+
+// 4. Text gets smaller, and an incompressible block is stored rather than
+// inflated.
+const bigText: number[] = text(5000);
+const bigCoded: number[] = deflate(bigText);
+if (bigCoded.length >= bigText.length / 2) {
+  throw new Error("deflate ratio " + String(bigCoded.length) + " of " + String(bigText.length));
+}
+const rndCoded: number[] = deflate(rnd);
+if (rndCoded.length > rnd.length + 5 * 3) {
+  throw new Error("stored fallback grew the random block to " + String(rndCoded.length));
+}
+
+// 5. A damaged stream is refused.
+let threw: boolean = false;
+try {
+  inflate([0xFF, 0xFF, 0xFF]);
+} catch (e) { threw = true; }
+assert(threw);
+threw = false;
+try {
+  inflate([0x07]);
+} catch (e) { threw = true; }
+assert(threw);
+
+// 6. gzip recompression: a pinned zlib level-1 member of text(600) shrinks,
+// keeps its header and trailer, and still inflates to the same bytes.
+const gz: number[] = [
+  31, 139, 8, 0, 0, 0, 0, 0, 4, 255, 43, 44, 205, 76, 206, 86, 72, 42, 202, 47, 207, 83, 40, 201,
+  72, 205, 83, 72, 204, 75, 81, 72, 201, 79, 87, 200, 73, 172, 170, 132, 136, 164, 229, 87, 40,
+  128, 48, 68, 17, 88, 28, 194, 4, 171, 7, 201, 148, 100, 164, 42, 64, 12, 130, 144, 32, 51, 64,
+  226, 32, 58, 191, 44, 181, 8, 69, 18, 108, 0, 72, 22, 162, 22, 66, 130, 85, 193, 173, 5, 43, 1,
+  155, 14, 50, 25, 164, 22, 98, 33, 68, 45, 200, 212, 172, 210, 220, 130, 98, 136, 27, 33, 76,
+  144, 94, 136, 34, 144, 114, 176, 94, 16, 3, 108, 18, 156, 1, 82, 4, 182, 9, 36, 2, 81, 13, 18,
+  2, 241, 32, 70, 131, 88, 32, 43, 193, 218, 192, 134, 128, 149, 131, 89, 32, 57, 144, 213, 32,
+  12, 82, 3, 227, 131, 85, 128, 9, 176, 46, 144, 129, 96, 245, 16, 243, 33, 174, 3, 203, 128, 52,
+  128, 48, 68, 8, 102, 12, 88, 39, 88, 3, 152, 5, 113, 7, 212, 16, 112, 68, 128, 229, 64, 250,
+  144, 13, 4, 57, 0, 194, 135, 144, 8, 121, 16, 11, 164, 29, 34, 14, 98, 129, 45, 135, 89, 7, 146,
+  6, 91, 4, 22, 133, 40, 2, 25, 6, 194, 32, 57, 136, 227, 64, 60, 176, 2, 16, 3, 172, 28, 164, 31,
+  44, 2, 209, 2, 22, 3, 73, 130, 196, 193, 28, 136, 56, 132, 44, 44, 205, 4, 0, 19, 198, 138, 151,
+  88, 2, 0, 0,
+];
+assert(isGzip(gz));
+const gzText: number[] = text(600);
+const gzNew: number[] = recompressGzip(gz);
+if (gzNew.length >= gz.length) { throw new Error("gzip did not shrink"); }
+assert(same(gzNew.slice(0, 10), gz.slice(0, 10)));
+assert(same(gzNew.slice(gzNew.length - 8), gz.slice(gz.length - 8)));
+const gzBack = inflate(gzNew.slice(10, gzNew.length - 8));
+assert(same(gzBack.data, gzText));
+assert(gzBack.used === gzNew.length - 18);
+assert(crc32Ieee(gzBack.data) === 0x978AC613);
+
+// 7. A gzip header with every optional field (FEXTRA, FNAME, FCOMMENT,
+// FHCRC) is kept byte for byte, and a stored body is shrunk.
+const hdr: number[] = [0x1f, 0x8b, 8, 0x1e, 0, 0, 0, 0, 0, 255];
+hdr.push(2, 0, 0x41, 0x42);
+hdr.push(0x6e, 0x61, 0x6d, 0x65, 0);
+hdr.push(0x63, 0x6f, 0x6d, 0x6d, 0x65, 0x6e, 0x74, 0);
+hdr.push(0x12, 0x34);
+const weakBody: number[] = [];
+const weakText: number[] = text(400);
+weakBody.push(1);
+weakBody.push(weakText.length % 256);
+weakBody.push(Math.floor(weakText.length / 256) % 256);
+const weakN: number = 65535 - weakText.length;
+weakBody.push(weakN % 256);
+weakBody.push(Math.floor(weakN / 256) % 256);
+for (let i: number = 0; i < weakText.length; i++) { weakBody.push(weakText[i]); }
+const weakGz: number[] = [];
+for (let i: number = 0; i < hdr.length; i++) { weakGz.push(hdr[i]); }
+for (let i: number = 0; i < weakBody.length; i++) { weakGz.push(weakBody[i]); }
+const weakCrc: number = crc32Ieee(weakText);
+weakGz.push(weakCrc % 256);
+weakGz.push(Math.floor(weakCrc / 256) % 256);
+weakGz.push(Math.floor(weakCrc / 65536) % 256);
+weakGz.push(Math.floor(weakCrc / 16777216) % 256);
+weakGz.push(weakText.length % 256);
+weakGz.push(Math.floor(weakText.length / 256) % 256);
+weakGz.push(0);
+weakGz.push(0);
+const weakNew: number[] = recompressGzip(weakGz);
+if (weakNew.length >= weakGz.length) { throw new Error("gzip with optional fields did not shrink"); }
+assert(same(weakNew.slice(0, hdr.length), hdr));
+const weakBack = inflate(weakNew.slice(hdr.length, weakNew.length - 8));
+assert(same(weakBack.data, weakText));
+
+// 8. A gzip whose checksum disagrees with its bytes is refused, and a body
+// that is already our own deflate has no smaller rewrite.
+const badGz: number[] = gz.slice();
+badGz[badGz.length - 8] = (badGz[badGz.length - 8] + 1) % 256;
+threw = false;
+try {
+  recompressGzip(badGz);
+} catch (e) { threw = true; }
+assert(threw);
+const ownGz: number[] = [];
+for (let i: number = 0; i < 10; i++) { ownGz.push(gz[i]); }
+const ownBody: number[] = deflate(gzText);
+for (let i: number = 0; i < ownBody.length; i++) { ownGz.push(ownBody[i]); }
+for (let i: number = gz.length - 8; i < gz.length; i++) { ownGz.push(gz[i]); }
+threw = false;
+try {
+  recompressGzip(ownGz);
+} catch (e) { threw = true; }
+assert(threw);
+
+// 9. zip recompression: a pinned zip with one deflated entry (a.txt, zlib
+// level 1 of text(600)) and one stored entry (b.bin) shrinks the deflated
+// entry, keeps the stored entry, and the new archive still holds both files.
+const zipIn: number[] = [
+  80, 75, 3, 4, 20, 0, 0, 0, 8, 0, 0, 0, 33, 0, 19, 198, 138, 151, 0, 1, 0, 0, 88, 2, 0, 0, 5, 0,
+  0, 0, 97, 46, 116, 120, 116, 42, 44, 205, 76, 206, 86, 72, 42, 202, 47, 207, 83, 40, 201, 72,
+  205, 83, 72, 204, 75, 81, 72, 201, 79, 87, 200, 73, 172, 170, 132, 136, 164, 229, 87, 40, 128,
+  48, 68, 17, 88, 28, 194, 4, 171, 7, 201, 148, 100, 164, 42, 64, 12, 130, 144, 32, 51, 64, 226,
+  32, 58, 191, 44, 181, 8, 69, 18, 108, 0, 72, 22, 162, 22, 66, 130, 85, 193, 173, 5, 43, 1, 155,
+  14, 50, 25, 164, 22, 98, 33, 68, 45, 200, 212, 172, 210, 220, 130, 98, 136, 27, 33, 76, 144,
+  94, 136, 34, 144, 114, 176, 94, 16, 3, 108, 18, 156, 1, 82, 4, 182, 9, 36, 2, 81, 13, 18, 2,
+  241, 32, 70, 131, 88, 32, 43, 193, 218, 192, 134, 128, 149, 131, 89, 32, 57, 144, 213, 32, 12,
+  82, 3, 227, 131, 85, 128, 9, 176, 46, 144, 129, 128, 129, 213, 67, 204, 135, 184, 14, 44, 3,
+  210, 0, 194, 16, 33, 152, 49, 96, 157, 96, 13, 96, 22, 196, 29, 80, 67, 192, 17, 1, 150, 3, 233,
+  67, 54, 16, 228, 0, 8, 31, 66, 34, 228, 65, 44, 144, 118, 136, 56, 136, 5, 182, 28, 102, 29,
+  72, 26, 108, 17, 88, 20, 162, 8, 100, 24, 8, 131, 228, 32, 142, 3, 241, 192, 10, 64, 12, 176,
+  114, 144, 126, 176, 8, 68, 11, 88, 12, 36, 9, 18, 7, 115, 32, 226, 16, 178, 176, 52, 19, 0, 80,
+  75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 33, 0, 171, 142, 155, 242, 17, 0, 0, 0, 17, 0, 0, 0, 5, 0, 0,
+  0, 98, 46, 98, 105, 110, 115, 116, 111, 114, 101, 100, 32, 98, 121, 116, 101, 115, 32, 104,
+  101, 114, 101, 80, 75, 1, 2, 20, 3, 20, 0, 0, 0, 8, 0, 0, 0, 33, 0, 19, 198, 138, 151, 0, 1, 0,
+  0, 88, 2, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1, 0, 0, 0, 0, 97, 46, 116, 120, 116,
+  80, 75, 1, 2, 20, 3, 20, 0, 0, 0, 0, 0, 0, 0, 33, 0, 171, 142, 155, 242, 17, 0, 0, 0, 17, 0, 0,
+  0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1, 35, 1, 0, 0, 98, 46, 98, 105, 110, 80, 75, 5, 6,
+  0, 0, 0, 0, 2, 0, 2, 0, 102, 0, 0, 0, 87, 1, 0, 0, 0, 0,
+];
+assert(isZip(zipIn));
+const zres = recompressZip(zipIn);
+assert(zres.entries === 2);
+assert(zres.rewritten === 1);
+if (zres.after >= zres.before) { throw new Error("zip did not shrink"); }
+assert(zres.data.length === zres.after);
+// Entry 0: a.txt, deflated, now smaller and still inflating to text(600).
+const z0csize: number = zres.data[18] + zres.data[19] * 256 + zres.data[20] * 65536 + zres.data[21] * 16777216;
+const z0usize: number = zres.data[22] + zres.data[23] * 256 + zres.data[24] * 65536 + zres.data[25] * 16777216;
+assert(z0usize === 600);
+if (z0csize >= 256) { throw new Error("zip entry a.txt was not rewritten"); }
+const z0body: number[] = zres.data.slice(30 + 5, 30 + 5 + z0csize);
+const z0back = inflate(z0body);
+assert(same(z0back.data, gzText));
+// Entry 1: b.bin, stored, bytes unchanged.
+const z1at: number = 30 + 5 + z0csize;
+assert(zres.data[z1at] === 0x50 && zres.data[z1at + 1] === 0x4b && zres.data[z1at + 2] === 3 && zres.data[z1at + 3] === 4);
+const z1nameLen: number = zres.data[z1at + 26] + zres.data[z1at + 27] * 256;
+const z1data: number[] = zres.data.slice(z1at + 30 + z1nameLen, z1at + 30 + z1nameLen + 17);
+assert(same(z1data, bytesOf("stored bytes here")));
+// The end record still counts two entries.
+const eocdAt: number = zres.data.length - 22;
+assert(zres.data[eocdAt] === 0x50 && zres.data[eocdAt + 1] === 0x4b && zres.data[eocdAt + 2] === 5 && zres.data[eocdAt + 3] === 6);
+assert(zres.data[eocdAt + 10] === 2 && zres.data[eocdAt + 11] === 0);
+
+// 10. A zip entry whose CRC disagrees with its bytes is copied through, not
+// rewritten.
+const badZip: number[] = zipIn.slice();
+const cdOff: number = zipIn[zipIn.length - 6] + zipIn[zipIn.length - 5] * 256 + zipIn[zipIn.length - 4] * 65536 + zipIn[zipIn.length - 3] * 16777216;
+badZip[cdOff + 16] = (badZip[cdOff + 16] + 1) % 256;
+const badRes = recompressZip(badZip);
+assert(badRes.entries === 2);
+assert(badRes.rewritten === 0);
+assert(badRes.after === badRes.before);
+
+// 11. A bare end record (an empty zip) round-trips, and a non-zip is refused.
+const emptyZip: number[] = [80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const emptyRes = recompressZip(emptyZip);
+assert(emptyRes.entries === 0);
+assert(emptyRes.rewritten === 0);
+assert(same(emptyRes.data, emptyZip));
+assert(!isZip(bytesOf("not a zip at all, just some text")));
+threw = false;
+try {
+  recompressZip(bytesOf("not a zip at all, just some text"));
+} catch (e) { threw = true; }
+assert(threw);
+
+println("deflate engine ok");
