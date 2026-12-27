@@ -97,3 +97,48 @@ export fn suffixArrayWithSentinel(data: number[]): number[] {
   s.push(0);
   return suffixArrayU32(s);
 }
+
+// ----------------------------------------------------------- Burrows-Wheeler
+
+// Forward BWT: fills out with the last column (same length as data) and
+// returns the primary index, the row of the sentinel suffix.
+export fn bwtForward(data: number[], out: number[]): number {
+  const n: number = data.length;
+  const buf: number[] = [];
+  for (let i: number = 0; i < n; i++) { buf.push(data[i]); }
+  buf.push(0);
+  const sa: number[] = suffixArrayWithSentinel(data);
+  let primary: number = 0;
+  for (let i: number = 0; i < sa.length; i++) {
+    const p: number = sa[i];
+    if (p === n) { primary = i; continue; }
+    if (p === 0) { out.push(buf[n]); } else { out.push(buf[p - 1]); }
+  }
+  return primary;
+}
+
+// Invert the transform: bwt is the last column, primary the row of the
+// original string. Walking LF from the row before the sentinel rebuilds the
+// text backwards.
+export fn bwtInverse(bwt: number[], primary: number): number[] {
+  const n: number = bwt.length;
+  const counts: number[] = bwtFill(256, 0);
+  for (let i: number = 0; i < n; i++) { counts[bwt[i]] = counts[bwt[i]] + 1; }
+  const start: number[] = bwtFill(256, 0);
+  let sum: number = 0;
+  for (let i: number = 0; i < 256; i++) { start[i] = sum; sum = sum + counts[i]; }
+  const lf: number[] = bwtFill(n, 0);
+  const seen: number[] = bwtFill(256, 0);
+  for (let i: number = 0; i < n; i++) {
+    const c: number = bwt[i];
+    lf[i] = start[c] + seen[c];
+    seen[c] = seen[c] + 1;
+  }
+  const out: number[] = bwtFill(n, 0);
+  let row: number = lf[primary];
+  for (let i: number = n - 1; i >= 0; i--) {
+    out[i] = bwt[row];
+    row = lf[row];
+  }
+  return out;
+}
