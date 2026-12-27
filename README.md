@@ -185,3 +185,41 @@ The 65,536-entry archive has nothing to recompress; the rewrite is measured
 because its end record needs the zip64 form, and the output is a zip64
 archive Python's `zipfile` reads back with every entry.
 
+Engine, block shift and dedup options on the same 1 MiB slice and tree,
+single-threaded, 3 reps, load 8.7-19.7 (user time is the median; wall time
+moved between 4.5 s and 14.4 s with the load):
+
+| run | archive | user time |
+|---|---|---|
+| `--engine auto` (default, shift 19) | 193,561 | 6.74 s |
+| `--engine lz` | 218,382 | 3.60 s |
+| `--engine bwt` | 193,561 | 2.86 s |
+| `--engine store` | 1,048,765 | 0.59 s |
+| `--block-shift 16` (auto) | 256,671 | 6.68 s |
+| `--block-shift 21` (auto) | 173,327 | 6.96 s |
+| tree, `--no-dedup` | 580,709 | 16.56 s |
+
+Every block of the slice chose BWT, so `--engine bwt` gives the same archive
+as the chooser in 2.4x less user time; `--engine lz` is faster still but 13%
+larger. Shift 21 (average 2 MiB) is 10% smaller than the default 19 on this
+text at the same user time; shift 16 is 33% larger. The tree without dedup is
+580,709 bytes in 16.56 s user time against 235,051 bytes in 8.94 s with it.
+
+Content-defined blocks and multi-file archives, on the same 1 MiB slice and a
+tree built from it, single-threaded, 3 interleaved reps, load 17-22 (user time
+is the median of the three; wall time moved between 7.6 s and 15.1 s with the
+load):
+
+| run | archive | user time |
+|---|---|---|
+| one file, fixed 256 KiB cuts (before) | 190,626 | 6.31 s |
+| one file, content-defined cuts (after) | 193,561 | 6.85 s |
+| four files, 3,146,734 bytes, one archive (after) | 235,051 | 8.94 s |
+
+The single file is 1.5% larger and 8% slower in user time with content-defined
+cuts: the cuts land at less convenient places for BWT on this text. The tree
+is `a.txt` (the slice), `sub/b.txt` (a copy of it), `sub/c.txt` (a 1000-byte
+prefix followed by the slice) and `note.txt`; 10 of its 16 blocks are
+references, so the 3.15 MB tree is 235,051 bytes (13.4x) in 8.94 s. The same
+four files as separate archives with the fixed-cut build are 572,326 bytes
+(190,626 + 190,626 + 190,989 + 85), 2.43x larger.
