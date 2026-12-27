@@ -1,7 +1,7 @@
 # crush
 
-A lossless compressor, written in tandem: its own container, an LZ engine, and
-a command line. The roadmap (BWT engine, per-block chooser, deflate
+A lossless compressor, written in tandem: its own container, an LZ engine, a
+BWT engine, a per-block chooser, and a command line. The roadmap (deflate
 recompression, rANS literals) is on `ref/rust-reference`, which holds the Rust
 implementation that proved the format — a reference to port from and an oracle
 for byte-for-byte comparisons, never an alternative build.
@@ -12,13 +12,13 @@ Version 0.1.0.
 
 ```sh
 make            # tandem build src/main.tdm -o bin/crush
-make test       # the CLI round trip, the library test and the rANS self test
+make test       # the CLI round trip, the library test, the rANS self test and the BWT engine test
 ```
 
 ```
 crush a <file> [-o out.cr]       archive (default output: <file>.cr)
 crush x <archive.cr> [-o dir]    extract
-crush l <archive.cr>             list what an archive holds
+crush l [-v] <archive.cr>        list what an archive holds (-v: each block's engine)
 crush t <archive.cr>             test an archive's integrity
 ```
 
@@ -37,8 +37,10 @@ import { compress, extract, list, verify } from "crush";
 | `extract(blob: number[]): Entry[]` | `{ path, data }` for every file, checksums and sizes verified |
 | `list(blob: number[]): FileInfo[]` | `{ path, size }` for every file, without decoding a block |
 | `verify(blob: number[]): boolean` | decodes every block and checks its CRC; throws on a damaged archive |
+| `blocks(blob: number[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
+| `kindName(kind: number): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
 
-`src/main.tdm` is the command line and only wraps those four.
+`src/main.tdm` is the command line and only wraps those.
 
 ## What works today
 
@@ -47,12 +49,17 @@ import { compress, extract, list, verify } from "crush";
   whole-archive length and CRC. Spec: [docs/FORMAT.md](docs/FORMAT.md).
 * LZ engine: hash-chain match finder, four repeat distances, an adaptive binary
   range coder over the token grammar the Rust oracle also uses.
+* BWT engine (`src/bwt.tdm`): suffix sort by prefix doubling, move-to-front,
+  zero-run coding in bijective base 2, and a four-context rANS coder. The
+  stream layout is in [docs/FORMAT.md](docs/FORMAT.md#bwt-payload).
+* Per-block chooser: each block is coded with both LZ and BWT and the smaller
+  payload is kept; a block that does not shrink is stored. `crush l -v` shows
+  the engine and sizes of every block.
 * Fixed-size 256 KiB blocks; identical blocks (same CRC and length) are stored
   once and referenced.
 
 ## What is not there yet
 
-* BWT engine and the per-block chooser.
 * Deflate recompression (`crush z`): only in the Rust reference.
 * Content-defined block cuts: the tandem build cuts at a fixed 256 KiB.
 * Multiple files and directories in one archive, symlinks, modes and times:
