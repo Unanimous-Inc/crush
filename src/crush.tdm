@@ -2,8 +2,10 @@
 //
 // Container .cr v1: header, self-describing block records, index, trailer.
 // Blocks are content-defined, duplicated blocks are stored once, and each block
-// goes through the LZ engine (hash chains, four repeat distances, an adaptive
-// binary range coder over the token grammar).
+// goes through both engines: LZ (hash chains, four repeat distances, an
+// adaptive binary range coder over the token grammar) and BWT (suffix sort,
+// move-to-front, zero runs, four-context rANS). The smaller payload wins, and
+// a block that does not shrink is stored.
 //
 // The Rust implementation on ref/rust-reference is the oracle: the byte stream
 // for a block is the same, so `crush t` on either side reads the other's file.
@@ -667,10 +669,13 @@ fn compressBlock(data: number[]): number[] {
   if (data.length < 64) {
     return [KIND_STORED].concat(data);
   }
-  const coded: number[] = lzCompress(data);
-  if (coded.length < data.length) {
-    return [KIND_LZ].concat(coded);
+  const lz: number[] = lzCompress(data);
+  const bwt: number[] = bwtCompress(data);
+  if (bwt.length < lz.length) {
+    if (bwt.length < data.length) { return [KIND_BWT].concat(bwt); }
+    return [KIND_STORED].concat(data);
   }
+  if (lz.length < data.length) { return [KIND_LZ].concat(lz); }
   return [KIND_STORED].concat(data);
 }
 
