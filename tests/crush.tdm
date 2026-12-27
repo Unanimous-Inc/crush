@@ -1,5 +1,5 @@
 // The library surface, through the same import a consumer's package uses.
-import { compress, compressFiles, compressTree, extract, list, dirs, links, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, TreeSpec } from "../src/crush.tdm";
+import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, defaultOptions, extract, list, dirs, links, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
 
 const data: number[] = [];
 let x: number = 12345;
@@ -206,5 +206,115 @@ try {
   verify(broken);
 } catch (e) { trailerBad = true; }
 assert(trailerBad);
+
+// Options: the engine picks what codes each block, the block shift changes
+// where blocks are cut, and dedup off stores repeated blocks again.
+const dflt = defaultOptions();
+assert(dflt.blockShift === 19);
+assert(dflt.engine === ENGINE_AUTO);
+assert(dflt.dedup === true);
+
+// Compressible prose: word text from a small LCG, 400 KB.
+const prose: number[] = [];
+let px: number = 777;
+while (prose.length < 400000) {
+  px = (px * 1103515 + 12345) % 2147483648;
+  const w: string = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog"][Math.floor(px / 65536) % 8];
+  for (let i: number = 0; i < w.length; i++) { prose.push(w.charCodeAt(i)); }
+  prose.push(32);
+}
+const proseSpec: FileSpec = { path: "prose.txt", data: prose, mode: 420, mtime: 1 };
+const proseTree: TreeSpec = { files: [proseSpec], dirs: [], links: [] };
+
+const lzOpts: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true };
+const lzBlob: number[] = compressTreeOpts(proseTree, lzOpts);
+const lzBlocks = blocks(lzBlob);
+assert(lzBlocks.length >= 1);
+for (const blk of lzBlocks) {
+  assert(blk.kind === 2 || blk.kind === 1);
+}
+assert(verify(lzBlob));
+const lzOut = extract(lzBlob);
+assert(lzOut.length === 1);
+assert(lzOut[0].data.length === prose.length);
+for (let i: number = 0; i < prose.length; i++) {
+  if (lzOut[0].data[i] !== prose[i]) { throw new Error("lz archive differs at " + String(i)); }
+}
+
+const bwtOpts: Options = { blockShift: 19, engine: ENGINE_BWT, dedup: true };
+const bwtBlob: number[] = compressTreeOpts(proseTree, bwtOpts);
+const bwtBlocks = blocks(bwtBlob);
+assert(bwtBlocks.length >= 1);
+for (const blk of bwtBlocks) {
+  assert(blk.kind === 3 || blk.kind === 1);
+}
+assert(verify(bwtBlob));
+const bwtOut = extract(bwtBlob);
+assert(bwtOut[0].data.length === prose.length);
+for (let i: number = 0; i < prose.length; i++) {
+  if (bwtOut[0].data[i] !== prose[i]) { throw new Error("bwt archive differs at " + String(i)); }
+}
+
+const storeOpts: Options = { blockShift: 19, engine: ENGINE_STORE, dedup: true };
+const storeBlob: number[] = compressTreeOpts(proseTree, storeOpts);
+const storeBlocks = blocks(storeBlob);
+for (const blk of storeBlocks) {
+  assert(blk.kind === 1);
+}
+assert(verify(storeBlob));
+assert(storeBlob.length > lzBlob.length);
+assert(storeBlob.length > bwtBlob.length);
+
+// A smaller block shift cuts the same file into more blocks, and the header
+// records the shift (clamped to 16..28).
+const s16Opts: Options = { blockShift: 16, engine: ENGINE_LZ, dedup: true };
+const s16Blob: number[] = compressTreeOpts(proseTree, s16Opts);
+assert(s16Blob[7] === 16);
+const s16Blocks = blocks(s16Blob);
+assert(s16Blocks.length > lzBlocks.length);
+assert(verify(s16Blob));
+const s16Out = extract(s16Blob);
+assert(s16Out[0].data.length === prose.length);
+for (let i: number = 0; i < prose.length; i++) {
+  if (s16Out[0].data[i] !== prose[i]) { throw new Error("shift-16 archive differs at " + String(i)); }
+}
+const sLowOpts: Options = { blockShift: 4, engine: ENGINE_STORE, dedup: true };
+const sLowBlob: number[] = compressTreeOpts(proseTree, sLowOpts);
+assert(sLowBlob[7] === 16);
+const sHighOpts: Options = { blockShift: 40, engine: ENGINE_STORE, dedup: true };
+const sHighBlob: number[] = compressTreeOpts(proseTree, sHighOpts);
+assert(sHighBlob[7] === 28);
+
+// No dedup: the repeated file and the shifted copy are stored again, so no
+// block is a reference and the archive is larger.
+const noDedupOpts: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: false };
+const noDedupBlob: number[] = compressTreeOpts(tree, noDedupOpts);
+const ndBlocks = blocks(noDedupBlob);
+assert(ndBlocks.length === 6);
+let ndRefs: number = 0;
+for (const blk of ndBlocks) {
+  if (blk.kind === 4) { ndRefs = ndRefs + 1; }
+}
+assert(ndRefs === 0);
+assert(noDedupBlob.length > multi.length);
+assert(verify(noDedupBlob));
+const ndOut = extract(noDedupBlob);
+assert(ndOut.length === 3);
+for (let i: number = 0; i < big.length; i++) {
+  if (ndOut[2].data[i] !== big[i]) { throw new Error("no-dedup archive differs at " + String(i)); }
+}
+
+// An unknown engine is refused.
+let badEngine: boolean = false;
+try {
+  const badOpts: Options = { blockShift: 19, engine: 9, dedup: true };
+  compressTreeOpts(proseTree, badOpts);
+} catch (e) { badEngine = true; }
+assert(badEngine);
+
+// compressFilesOpts is the files-only form with options.
+const filesLz: number[] = compressFilesOpts([f2, f1], lzOpts);
+assert(list(filesLz).length === 2);
+assert(verify(filesLz));
 
 println("crush library ok");
