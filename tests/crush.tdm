@@ -10,10 +10,11 @@ for (let i: number = 0; i < 70000; i++) {
 
 const blob: number[] = compress(data, "data.bin");
 // The header checksum is the real CRC-32C of the first eight header bytes
-// (magic, version, block shift): the table must stay unsigned while it is
+// (magic, version, block shift 19): the table must stay unsigned while it is
 // built, or the checksum is not CRC-32C at all.
 const hdrCrc: number = blob[8] + blob[9] * 256 + blob[10] * 65536 + blob[11] * 16777216;
-assert(hdrCrc === 0x24CEB0D7);
+assert(hdrCrc === 0xF004D43C);
+assert(blob[7] === 19);
 const info = list(blob);
 assert(info.length === 1);
 assert(info[0].path === "data.bin");

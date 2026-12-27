@@ -12,6 +12,7 @@
 // and rANS state-order defects corrected; docs/FORMAT.md states the layout.
 
 import { bwtCompress, bwtDecompress } from "./bwt.tdm";
+import { splitter, boundary, Splitter } from "./cdc.tdm";
 
 const MAGIC: number[] = [0x43, 0x52, 0x55, 0x53, 0x48, 0x01];
 const TRAILER_MAGIC: number[] = [0x43, 0x52, 0x5A, 0x45];
@@ -753,20 +754,20 @@ fn recordPayload(buf: number[], at: number, len: number): number[] {
   return out;
 }
 
-/// Split one file's bytes into blocks (fixed size here; the Rust oracle uses
-/// content-defined cuts and the two can only be compared per block for now).
-fn blockSize(): number {
-  return 262144;
-}
+// The block shift: an average block of 2^19 bytes (512 KiB), cut by the gear
+// hash to between a quarter and four times that, so the expected block is
+// about 256 KiB and a shifted copy of a file cuts at the same places.
+const BLOCK_SHIFT: number = 19;
 
 fn addFileArc(out: number[], pos: number[], files: FileEnt[], blocks: Rec[], data: number[], rel: string,
                     seenHashes: number[], seenIds: number[], content: number[]): void {
   const fe: FileEnt = new FileEnt();
   fe.path = rel;
   fe.size = data.length;
+  const sp: Splitter = splitter(BLOCK_SHIFT);
   let start: number = 0;
   while (start < data.length) {
-    const end: number = Math.min(start + blockSize(), data.length);
+    const end: number = boundary(data, start, data.length, sp);
     const raw: number[] = data.slice(start, end);
     const crc: number = crc32c(raw);
     content[0] = crcUpdate(content[0], raw, 0, raw.length);
@@ -952,7 +953,7 @@ export fn compress(data: number[], name: string): number[] {
   const out: number[] = [];
   for (let i: number = 0; i < 6; i++) { out.push(MAGIC[i]); }
   out.push(1);
-  out.push(20);
+  out.push(BLOCK_SHIFT);
   const hc: number = crc32c(out.slice(0, 8));
   putU32(out, hc);
   const pos: number[] = [out.length];
