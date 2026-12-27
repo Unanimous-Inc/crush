@@ -135,6 +135,8 @@ export fn bwtForward(data: number[], out: number[]): number {
 // text backwards.
 export fn bwtInverse(bwt: number[], primary: number): number[] {
   const n: number = bwt.length;
+  if (n === 0) { return []; }
+  if (primary >= n) { throw new Error("BWT primary index out of range"); }
   const counts: number[] = bwtFill(256, 0);
   for (let i: number = 0; i < n; i++) { counts[bwt[i]] = counts[bwt[i]] + 1; }
   const start: number[] = bwtFill(256, 0);
@@ -443,6 +445,7 @@ export fn bwtDecompress(src: number[], rawLen: number): number[] {
     const primary: number = bwtGetU32(src, pos + 4);
     const nsyms: number = bwtGetU32(src, pos + 8);
     pos = pos + 12;
+    if (pieceLen === 0) { throw new Error("empty BWT piece"); }
     const freq: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
     const cum: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
     for (let c: number = 0; c < BWT_NCTX; c++) {
