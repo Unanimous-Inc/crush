@@ -229,3 +229,76 @@ export fn rleDecode(syms: number[], n: number): number[] {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------- rANS
+
+// Context of the next symbol: the previous symbol's bucket. Zeroes (the
+// zero-run symbols) get their own context, then small indices, then the rest.
+fn bwtNextCtx(sym: number): number {
+  if (sym === 0) { return 0; }
+  if (sym < 4) { return 1; }
+  if (sym < 16) { return 2; }
+  return 3;
+}
+
+// Frequency tables for the four contexts, flat: context c, symbol s at
+// c * BWT_SYMS + s. Frequencies sum to BWT_SCALE in every context.
+export fn bwtFreqs(syms: number[]): number[] {
+  const counts: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  let ctx: number = 0;
+  for (let i: number = 0; i < syms.length; i++) {
+    const s: number = syms[i];
+    counts[ctx * BWT_SYMS + s] = counts[ctx * BWT_SYMS + s] + 1;
+    ctx = bwtNextCtx(s);
+  }
+  const freq: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    let total: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) { total = total + counts[base + s]; }
+    if (total === 0) { freq[base] = BWT_SCALE; continue; }
+    let best: number = 0;
+    for (let s: number = 1; s < BWT_SYMS; s++) {
+      if (counts[base + s] > counts[base + best]) { best = s; }
+    }
+    for (let s: number = 0; s < BWT_SYMS; s++) {
+      if (counts[base + s] > 0) {
+        const f: number = Math.floor(counts[base + s] * BWT_SCALE / total);
+        freq[base + s] = f < 1 ? 1 : f;
+      }
+    }
+    let sum: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) { sum = sum + freq[base + s]; }
+    if (sum < BWT_SCALE) {
+      freq[base + best] = freq[base + best] + (BWT_SCALE - sum);
+    } else if (sum > BWT_SCALE) {
+      let over: number = sum - BWT_SCALE;
+      while (over > 0) {
+        let pick: number = -1;
+        let pickF: number = 1;
+        for (let s: number = 0; s < BWT_SYMS; s++) {
+          if (freq[base + s] > pickF) { pick = s; pickF = freq[base + s]; }
+        }
+        if (pick < 0) { break; }
+        let d: number = pickF - 1;
+        if (d > over) { d = over; }
+        freq[base + pick] = freq[base + pick] - d;
+        over = over - d;
+      }
+    }
+  }
+  return freq;
+}
+
+export fn bwtCums(freq: number[]): number[] {
+  const cum: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    let acc: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) {
+      cum[base + s] = acc;
+      acc = acc + freq[base + s];
+    }
+  }
+  return cum;
+}
