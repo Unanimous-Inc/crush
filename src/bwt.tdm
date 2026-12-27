@@ -182,20 +182,24 @@ export fn bwtInverse(bwt: number[], primary: number, rawLen: number): number[] {
 
 // Move-to-front over the 257-symbol alphabet: every symbol becomes its index
 // in the list of recently seen symbols, which turns the BWT's runs of equal
-// symbols into runs of zeroes.
+// symbols into runs of zeroes. `where` holds each symbol's current index, so
+// the position is read instead of searched for.
 export fn mtfEncode(data: number[]): number[] {
   const table: number[] = [];
-  for (let i: number = 0; i < BWT_ALPHA; i++) { table.push(i); }
+  const where: number[] = [];
+  for (let i: number = 0; i < BWT_ALPHA; i++) { table.push(i); where.push(i); }
   const out: number[] = [];
   for (let i: number = 0; i < data.length; i++) {
     const b: number = data[i];
-    let pos: number = 0;
-    while (table[pos] !== b) { pos = pos + 1; }
+    const pos: number = where[b];
     out.push(pos);
-    if (pos > 0) {
-      for (let j: number = pos; j > 0; j--) { table[j] = table[j - 1]; }
-      table[0] = b;
+    for (let j: number = pos; j > 0; j--) {
+      const v: number = table[j - 1];
+      table[j] = v;
+      where[v] = j;
     }
+    table[0] = b;
+    where[b] = 0;
   }
   return out;
 }
