@@ -1016,3 +1016,33 @@ export fn verify(blob: number[]): boolean {
   }
   return true;
 }
+
+export interface BlockInfo {
+  kind: number;
+  rawSize: number;
+  encSize: number;
+  target: number;
+}
+
+// The engine name for a block kind, as the container records it.
+export fn kindName(kind: number): string {
+  if (kind === KIND_STORED) { return "store"; }
+  if (kind === KIND_LZ) { return "lz"; }
+  if (kind === KIND_BWT) { return "bwt"; }
+  if (kind === KIND_REF) { return "dup"; }
+  return "unknown";
+}
+
+// Every block record in file order: engine kind, original size, coded size,
+// and the block a reference duplicates (0 for the rest).
+export fn blocks(blob: number[]): BlockInfo[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: BlockInfo[] = [];
+  for (let i: number = 0; i < a.blocks.length; i++) {
+    const r: Rec = parseRecord(blob, a.blocks[i].off, a.blocks[i].recLen);
+    const b: BlockInfo = { kind: r.kind, rawSize: r.rawLen, encSize: r.recLen, target: r.target };
+    out.push(b);
+  }
+  return out;
+}
