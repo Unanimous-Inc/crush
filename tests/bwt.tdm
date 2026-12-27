@@ -64,18 +64,21 @@ for (const w of words) {
   const data: number[] = bytesOf(w);
   const bwt: number[] = [];
   const primary: number = bwtForward(data, bwt);
-  const back: number[] = bwtInverse(bwt, primary);
+  assert(bwt.length === data.length + 1);
+  const back: number[] = bwtInverse(bwt, primary, data.length);
   if (!same(back, data)) { throw new Error("BWT round trip differs for " + w); }
 }
 const withZero: number[] = [0, 1, 0, 0, 255, 0, 7, 0];
 const bwtZ: number[] = [];
 const primaryZ: number = bwtForward(withZero, bwtZ);
-assert(same(bwtInverse(bwtZ, primaryZ), withZero));
+assert(same(bwtInverse(bwtZ, primaryZ, withZero.length), withZero));
 
 // 3. MTF inverts.
 const sample: number[] = [0, 0, 0, 0, 0, 3, 0, 1, 0, 0, 255, 0];
 const mtf: number[] = mtfEncode(sample);
 assert(same(mtfDecode(mtf), sample));
+const wide: number[] = [256, 0, 256, 255, 256, 1];
+assert(same(mtfDecode(mtfEncode(wide)), wide));
 
 // 4. Zero runs in bijective base 2 invert, and a run longer than the piece
 // is refused.
@@ -83,7 +86,7 @@ const syms: number[] = rleEncode(mtf);
 assert(same(rleDecode(syms, mtf.length), mtf));
 let threw: boolean = false;
 try {
-  rleDecode([256, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257], 3);
+  rleDecode([257, 258, 258, 258, 258, 258, 258, 258, 258, 258, 258, 258], 3);
 } catch (e) { threw = true; }
 assert(threw);
 
@@ -98,7 +101,7 @@ const freq: number[] = bwtFreqs(symsT);
 const cum: number[] = bwtCums(freq);
 for (let c: number = 0; c < 4; c++) {
   let sum: number = 0;
-  for (let s: number = 0; s < 258; s++) { sum = sum + freq[c * 258 + s]; }
+  for (let s: number = 0; s < 259; s++) { sum = sum + freq[c * 259 + s]; }
   if (sum !== 4096) { throw new Error("context " + String(c) + " sums to " + String(sum)); }
 }
 const coded: number[] = bwtRansEncode(symsT, freq, cum);

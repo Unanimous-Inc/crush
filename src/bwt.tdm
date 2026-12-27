@@ -7,17 +7,26 @@
 //   suffix array (prefix doubling) -> BWT + primary index -> MTF -> zero runs
 //     -> rANS with four contexts (the previous symbol's bucket)
 //
-// Zero runs are written as RUNA / RUNB pairs in bijective base 2, as bzip2
-// does, and the rest is an MTF index 1..255. The stream layout follows the
-// Rust reference on ref/rust-reference, with one correction: the reference
-// declares 257 symbols while RUNB is 257, so the tables here have 258 entries.
+// The transform works on a 257-symbol alphabet: every data byte is mapped to
+// byte + 1 and the sentinel is 0, so the sentinel is strictly smaller than
+// every data symbol even when the data contains zero bytes. The last column
+// has piece_len + 1 bytes (the sentinel row included) and the primary index is
+// the row of the original string, where that sentinel sits.
+//
+// Move-to-front turns runs of equal bytes into runs of zeroes; a run of z
+// zeroes becomes RUNA / RUNB pairs in bijective base 2, as bzip2 does, and the
+// rest is an MTF index 1..256. The stream layout follows the Rust reference on
+// ref/rust-reference, corrected where that branch did not compile or did not
+// invert: 259 symbols (0..256 plus RUNA=257 and RUNB=258), the full last
+// column, and the rANS state written little-endian before the renorm bytes.
 
 const BWT_SCALE_BITS: number = 12;
 const BWT_SCALE: number = 4096;
 const BWT_RANS_L: number = 8388608;
-const BWT_SYMS: number = 258;
-const BWT_RUN_A: number = 256;
-const BWT_RUN_B: number = 257;
+const BWT_SYMS: number = 259;
+const BWT_ALPHA: number = 257;
+const BWT_RUN_A: number = 257;
+const BWT_RUN_B: number = 258;
 const BWT_NCTX: number = 4;
 const BWT_PIECE: number = 1048576;
 
@@ -113,46 +122,50 @@ export fn suffixArrayWithSentinel(data: number[]): number[] {
 
 // ----------------------------------------------------------- Burrows-Wheeler
 
-// Forward BWT: fills out with the last column (same length as data) and
-// returns the primary index, the row of the sentinel suffix.
+// Forward BWT: fills out with the last column of every rotation of the mapped
+// string (data + 1, sentinel 0), piece_len + 1 bytes, and returns the primary
+// index, the row of the original string where the sentinel sits.
 export fn bwtForward(data: number[], out: number[]): number {
   const n: number = data.length;
-  const buf: number[] = [];
-  for (let i: number = 0; i < n; i++) { buf.push(data[i]); }
-  buf.push(0);
   const sa: number[] = suffixArrayWithSentinel(data);
   let primary: number = 0;
   for (let i: number = 0; i < sa.length; i++) {
     const p: number = sa[i];
-    if (p === n) { primary = i; continue; }
-    if (p === 0) { out.push(buf[n]); } else { out.push(buf[p - 1]); }
+    if (p === 0) {
+      primary = i;
+      out.push(0);
+    } else {
+      out.push(data[p - 1] + 1);
+    }
   }
   return primary;
 }
 
-// Invert the transform: bwt is the last column, primary the row of the
-// original string. Walking LF from the row before the sentinel rebuilds the
-// text backwards.
-export fn bwtInverse(bwt: number[], primary: number): number[] {
+// Invert the transform: bwt is the last column (rawLen + 1 mapped symbols),
+// primary the row of the original string. Walking LF from the row after it
+// rebuilds the text backwards, and the sentinel maps back to nothing.
+export fn bwtInverse(bwt: number[], primary: number, rawLen: number): number[] {
   const n: number = bwt.length;
-  if (n === 0) { return []; }
+  if (rawLen === 0) { return []; }
+  if (n !== rawLen + 1) { throw new Error("BWT column length disagrees with the piece"); }
   if (primary >= n) { throw new Error("BWT primary index out of range"); }
-  const counts: number[] = bwtFill(256, 0);
+  const counts: number[] = bwtFill(BWT_ALPHA, 0);
   for (let i: number = 0; i < n; i++) { counts[bwt[i]] = counts[bwt[i]] + 1; }
-  const start: number[] = bwtFill(256, 0);
+  const start: number[] = bwtFill(BWT_ALPHA, 0);
   let sum: number = 0;
-  for (let i: number = 0; i < 256; i++) { start[i] = sum; sum = sum + counts[i]; }
+  for (let i: number = 0; i < BWT_ALPHA; i++) { start[i] = sum; sum = sum + counts[i]; }
   const lf: number[] = bwtFill(n, 0);
-  const seen: number[] = bwtFill(256, 0);
+  const seen: number[] = bwtFill(BWT_ALPHA, 0);
   for (let i: number = 0; i < n; i++) {
     const c: number = bwt[i];
     lf[i] = start[c] + seen[c];
     seen[c] = seen[c] + 1;
   }
-  const out: number[] = bwtFill(n, 0);
+  const out: number[] = bwtFill(rawLen, 0);
   let row: number = lf[primary];
-  for (let i: number = n - 1; i >= 0; i--) {
-    out[i] = bwt[row];
+  for (let i: number = rawLen - 1; i >= 0; i--) {
+    if (bwt[row] === 0) { throw new Error("BWT column hit the sentinel early"); }
+    out[i] = bwt[row] - 1;
     row = lf[row];
   }
   return out;
@@ -160,11 +173,12 @@ export fn bwtInverse(bwt: number[], primary: number): number[] {
 
 // ------------------------------------------------------------------ MTF/RLE
 
-// Move-to-front: every byte becomes its index in the list of recently seen
-// bytes, which turns the BWT's runs of equal bytes into runs of zeroes.
+// Move-to-front over the 257-symbol alphabet: every symbol becomes its index
+// in the list of recently seen symbols, which turns the BWT's runs of equal
+// symbols into runs of zeroes.
 export fn mtfEncode(data: number[]): number[] {
   const table: number[] = [];
-  for (let i: number = 0; i < 256; i++) { table.push(i); }
+  for (let i: number = 0; i < BWT_ALPHA; i++) { table.push(i); }
   const out: number[] = [];
   for (let i: number = 0; i < data.length; i++) {
     const b: number = data[i];
@@ -181,7 +195,7 @@ export fn mtfEncode(data: number[]): number[] {
 
 export fn mtfDecode(data: number[]): number[] {
   const table: number[] = [];
-  for (let i: number = 0; i < 256; i++) { table.push(i); }
+  for (let i: number = 0; i < BWT_ALPHA; i++) { table.push(i); }
   const out: number[] = [];
   for (let i: number = 0; i < data.length; i++) {
     const p: number = data[i];
@@ -321,6 +335,8 @@ export fn bwtCums(freq: number[]): number[] {
 // rANS over the symbol stream, coded backwards so the decoder reads forward.
 // The state is 32 bits; arithmetic is done in doubles (not bitwise) because
 // the state passes 2^31 and tandem's bitwise operators are 32-bit signed.
+// The stream is the 4-byte state little-endian, then the renorm bytes in the
+// order the decoder consumes them.
 export fn bwtRansEncode(syms: number[], freq: number[], cum: number[]): number[] {
   const n: number = syms.length;
   const ctxs: number[] = bwtFill(n, 0);
@@ -343,11 +359,11 @@ export fn bwtRansEncode(syms: number[], freq: number[], cum: number[]): number[]
     }
     state = Math.floor(state / f) * BWT_SCALE + (state % f) + start;
   }
-  out.push(state % 256);
-  out.push(Math.floor(state / 256) % 256);
-  out.push(Math.floor(state / 65536) % 256);
-  out.push(Math.floor(state / 16777216) % 256);
   const res: number[] = [];
+  res.push(state % 256);
+  res.push(Math.floor(state / 256) % 256);
+  res.push(Math.floor(state / 65536) % 256);
+  res.push(Math.floor(state / 16777216) % 256);
   for (let i: number = out.length - 1; i >= 0; i--) { res.push(out[i]); }
   return res;
 }
@@ -464,10 +480,10 @@ export fn bwtDecompress(src: number[], rawLen: number): number[] {
     const dec: number[] = bwtRansDecode(rest, nsyms, freq, cum);
     pos = pos + dec[0];
     const syms: number[] = dec.slice(1);
-    const mtf: number[] = rleDecode(syms, pieceLen);
-    if (mtf.length !== pieceLen) { throw new Error("zero-run decode did not fill the piece"); }
+    const mtf: number[] = rleDecode(syms, pieceLen + 1);
+    if (mtf.length !== pieceLen + 1) { throw new Error("zero-run decode did not fill the piece"); }
     const bwt: number[] = mtfDecode(mtf);
-    const piece: number[] = bwtInverse(bwt, primary);
+    const piece: number[] = bwtInverse(bwt, primary, pieceLen);
     for (let i: number = 0; i < piece.length; i++) { out.push(piece[i]); }
   }
   return out;
