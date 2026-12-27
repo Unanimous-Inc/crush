@@ -759,6 +759,28 @@ fn decompressBlock(kind: number, payload: number[], rawLen: number): number[] {
   throw new Error("unknown block engine " + String(kind));
 }
 
+// ---------------------------------------------------------------- options
+
+// Engine ids as the records use them; 0 is the chooser.
+export const ENGINE_AUTO: number = 0;
+export const ENGINE_STORE: number = 1;
+export const ENGINE_LZ: number = 2;
+export const ENGINE_BWT: number = 3;
+
+export interface Options {
+  blockShift: number;
+  engine: number;
+  dedup: boolean;
+}
+
+// The defaults the command line and the plain compress calls use: content-
+// defined cuts at shift 19 (average 512 KiB), the per-block chooser, and
+// repeated blocks stored once.
+export fn defaultOptions(): Options {
+  const o: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: true };
+  return o;
+}
+
 // ---------------------------------------------------------------- container
 
 class Rec {
