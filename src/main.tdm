@@ -1,6 +1,8 @@
 // crush - the command line over the library in crush.tdm.
 
 import { compress, extract, list, verify, blocks, kindName } from "./crush.tdm";
+import { isGzip, recompressGzip } from "./gzip.tdm";
+import { isZip, recompressZip } from "./zip.tdm";
 
 fn usage(): void {
   println("crush - a lossless compressor (tandem)");
@@ -8,6 +10,7 @@ fn usage(): void {
   println("  crush x <archive.cr> [-o dir]  extract");
   println("  crush l [-v] <archive.cr>    list (with -v: each block's engine)");
   println("  crush t <archive.cr>         test integrity");
+  println("  crush z <file> [-o out]      recompress the deflate streams in a gzip or zip");
 }
 
 fn main(): void {
@@ -57,6 +60,22 @@ fn main(): void {
     if (outPath === "") { outPath = "."; }
     for (const f of files) {
       fs.writeFile(outPath + "/" + f.path, f.data);
+    }
+  } else if (cmd === "z") {
+    if (path === "") { throw new Error("z: no archive given"); }
+    if (outPath === "") { outPath = path + ".crush"; }
+    const src: number[] = fs.readFileBytes(path);
+    if (isGzip(src)) {
+      const out: number[] = recompressGzip(src);
+      fs.writeFile(outPath, out);
+      println("crush: gzip " + String(src.length) + " -> " + String(out.length) + " bytes");
+    } else if (isZip(src)) {
+      const res = recompressZip(src);
+      fs.writeFile(outPath, res.data);
+      println("crush: " + String(res.entries) + " entries, " + String(res.rewritten) + " rewritten, " +
+              String(res.before) + " -> " + String(res.after) + " bytes");
+    } else {
+      throw new Error("z: not a gzip or zip archive");
     }
   } else {
     usage();
