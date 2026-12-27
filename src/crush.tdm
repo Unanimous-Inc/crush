@@ -857,6 +857,7 @@ class Builder {
   links: LinkEnt[] = [];
   blocks: Rec[] = [];
   seen: Seen = new Seen();
+  opts: Options = { blockShift: 19, engine: 0, dedup: true };
   contentCrc: number = 0xFFFFFFFF;
   contentLen: number = 0;
 }
@@ -902,11 +903,6 @@ fn recordPayload(buf: number[], at: number, len: number): number[] {
   return out;
 }
 
-// The block shift: an average block of 2^19 bytes (512 KiB), cut by the gear
-// hash to between a quarter and four times that, so the expected block is
-// about 256 KiB and a shifted copy of a file cuts at the same places.
-const BLOCK_SHIFT: number = 19;
-
 fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, nanos: number): void {
   const fe: FileEnt = new FileEnt();
   fe.path = rel;
@@ -914,7 +910,7 @@ fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, 
   fe.mode = mode;
   fe.secs = secs;
   fe.nanos = nanos;
-  const sp: Splitter = splitter(BLOCK_SHIFT);
+  const sp: Splitter = splitter(b.opts.blockShift);
   let start: number = 0;
   while (start < data.length) {
     const end: number = boundary(data, start, data.length, sp);
@@ -936,7 +932,7 @@ fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, 
       rec.recLen = bytes.length;
       for (let i: number = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
     } else {
-      const coded: number[] = compressBlock(raw, ENGINE_AUTO);
+      const coded: number[] = compressBlock(raw, b.opts.engine);
       rec.kind = coded[0];
       const payload: number[] = coded.slice(1);
       const bytes: number[] = makeRecord(rec.kind, raw.length, crc, 0, payload);
@@ -1215,11 +1211,28 @@ fn cmpLinkSpec(a: LinkSpec, b: LinkSpec): number {
 // runs over the same tree give the same archive; identical blocks are stored
 // once across all the files.
 export fn compressTree(tree: TreeSpec): number[] {
+  return compressTreeOpts(tree, defaultOptions());
+}
+
+// The same call with explicit options: the block shift (clamped to 16..28),
+// the engine (ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ or ENGINE_BWT) and whether
+// repeated blocks are stored once. The header records the shift, and the
+// records record the engine that coded each block, so a reader needs no
+// options to decode the archive.
+export fn compressTreeOpts(tree: TreeSpec, opts: Options): number[] {
   crcInit();
+  let shift: number = Math.floor(opts.blockShift);
+  if (shift < 16) { shift = 16; }
+  if (shift > 28) { shift = 28; }
+  if (opts.engine !== ENGINE_AUTO && opts.engine !== ENGINE_STORE &&
+      opts.engine !== ENGINE_LZ && opts.engine !== ENGINE_BWT) {
+    throw new Error("unknown engine " + String(opts.engine));
+  }
   const b: Builder = new Builder();
+  b.opts = { blockShift: shift, engine: opts.engine, dedup: opts.dedup };
   for (let i: number = 0; i < 6; i++) { b.out.push(MAGIC[i]); }
   b.out.push(1);
-  b.out.push(BLOCK_SHIFT);
+  b.out.push(shift);
   putU32(b.out, crc32c(b.out.slice(0, 8)));
   const files: FileSpec[] = tree.files.slice();
   files.sort(cmpFileSpec);
@@ -1265,6 +1278,12 @@ export fn compressTree(tree: TreeSpec): number[] {
 export fn compressFiles(files: FileSpec[]): number[] {
   const tree: TreeSpec = { files: files, dirs: [], links: [] };
   return compressTree(tree);
+}
+
+// The files-only form with explicit options.
+export fn compressFilesOpts(files: FileSpec[], opts: Options): number[] {
+  const tree: TreeSpec = { files: files, dirs: [], links: [] };
+  return compressTreeOpts(tree, opts);
 }
 
 // Compress data into a .cr archive holding one file named name.
