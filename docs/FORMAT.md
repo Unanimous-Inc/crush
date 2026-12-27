@@ -150,3 +150,52 @@ The rANS coder uses four contexts chosen by the previous symbol: 0, 1..3,
 sums to 4096, including an empty context (which gives symbol 0 the whole
 scale). The encoder runs backwards from the last symbol and the decoder reads
 forward, so the stream starts with the 4-byte state.
+
+## Deflate recompression
+
+`crush z` rewrites the deflate streams inside an existing gzip or zip file
+smaller. It is not a container format of its own: the output is a valid gzip
+or zip whose decompressed bytes are identical to the input's.
+
+### gzip
+
+A gzip member is a 10-byte header, optional fields, the deflate body, and an
+8-byte trailer (CRC-32 IEEE and the original size, both little-endian). The
+header is parsed for the optional fields in order: FEXTRA (a u16 length then
+that many bytes), FNAME and FCOMMENT (zero-terminated), and FHCRC (two bytes).
+The header bytes and the trailer are copied unchanged. The body is inflated
+and checked against the trailer's size and CRC-32; the deflate stream must
+consume the whole body, so a multi-member gzip or trailing bytes are refused.
+The decoded bytes are re-deflated and the new body is kept only when it is
+strictly smaller than the old one.
+
+### zip
+
+The end-of-central-directory record is found by scanning backwards for its
+signature, then the central directory is parsed entry by entry. Zip64
+archives (the 0xFFFF/0xFFFFFFFF markers) and encrypted entries are refused.
+For each entry the local header gives the data offset; a deflated entry
+(method 8, not encrypted) is inflated, checked against the central
+directory's size and CRC-32, re-deflated, and the new body is kept only when
+it is smaller than the old one and inflates back to the same bytes. Every
+entry is then written out with a fresh local header (sizes written in the
+header, so the data-descriptor flag bit 3 is cleared), followed by the
+central directory and the end record with the new offsets and sizes. Stored
+entries, names, extra fields, comments, times, dates and attributes pass
+through unchanged.
+
+### The deflate encoder
+
+The encoder parses LZ77 tokens with a 32 KiB hash chain (three-byte hash,
+64 chain steps, 258-byte maximum match) and one step of lazy matching: a
+match at the next byte that is more than one byte longer wins and the current
+byte is emitted as a literal. The tokens are coded as one dynamic-Huffman
+block: literal/length and distance code lengths are built by package-merge
+limited to 15 bits, the code-length code to 7 bits, and the code lengths are
+run-length coded with symbols 16, 17 and 18. When the coded block is not
+smaller than the input, the data is written as stored blocks of at most 65535
+bytes each.
+
+The decoder accepts stored, fixed-Huffman and dynamic-Huffman blocks and
+rejects reserved block types, over-subscribed codes, lengths past the end of
+the input and distances that reach before the start of the output.
