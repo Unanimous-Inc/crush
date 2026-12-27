@@ -38,15 +38,21 @@ fn bwtFill(n: number, v: number): number[] {
 
 // ------------------------------------------------------------- suffix array
 
-// Suffix array of s by prefix doubling with counting sort. s holds ranks
-// 0..256 where 0 is the unique sentinel; the answer is the start offset of
-// every suffix in ascending order.
+// Suffix array of s by prefix doubling, Manber-Myers: one counting sort per
+// round instead of two. s holds ranks 0..256 where 0 is the unique sentinel;
+// the answer is the start offset of every suffix in ascending order.
+//
+// sa is sorted by the first k symbols. The suffixes sorted by their second
+// half are the last k positions (their second half is empty, so it sorts
+// first) followed by sa[j] - k for every sa[j] >= k, in sa order. One stable
+// counting sort of that list by the first half's rank gives the order by 2k
+// symbols.
 export fn suffixArrayU32(s: number[]): number[] {
   const n: number = s.length;
   const sa: number[] = bwtFill(n, 0);
-  const rank: number[] = bwtFill(n, 0);
+  let rank: number[] = bwtFill(n, 0);
+  let r: number[] = bwtFill(n, 0);
   const tmp: number[] = bwtFill(n, 0);
-  const r: number[] = bwtFill(n, 0);
   const cntSize: number = n + 2 > 258 ? n + 2 : 258;
   const cnt: number[] = bwtFill(cntSize, 0);
   // Sort by the first rank (0..256) before doubling: the loop below assumes
@@ -66,43 +72,44 @@ export fn suffixArrayU32(s: number[]): number[] {
   }
   let k: number = 1;
   while (classes < n) {
-    const maxk: number = classes + 1;
-    for (let j: number = 0; j < maxk; j++) { cnt[j] = 0; }
+    // Suffixes ordered by their second half: empty second halves first, then
+    // the suffixes whose second half is sa[j].
+    let t: number = 0;
+    for (let i: number = n - k; i < n; i++) { tmp[t] = i; t = t + 1; }
+    for (let j: number = 0; j < n; j++) {
+      const idx: number = sa[j];
+      if (idx >= k) { tmp[t] = idx - k; t = t + 1; }
+    }
+    // One stable counting sort by the first half's rank.
+    for (let j: number = 0; j < classes; j++) { cnt[j] = 0; }
     for (let i: number = 0; i < n; i++) {
-      const idx: number = sa[i];
-      const key: number = idx + k < n ? rank[idx + k] + 1 : 0;
+      const key: number = rank[tmp[i]];
       cnt[key] = cnt[key] + 1;
     }
-    for (let j: number = 1; j < maxk; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
-    for (let i: number = n - 1; i >= 0; i--) {
-      const idx: number = sa[i];
-      const key: number = idx + k < n ? rank[idx + k] + 1 : 0;
-      cnt[key] = cnt[key] - 1;
-      tmp[cnt[key]] = idx;
-    }
-    for (let j: number = 0; j < maxk; j++) { cnt[j] = 0; }
-    for (let i: number = 0; i < n; i++) {
-      const idx: number = tmp[i];
-      cnt[rank[idx]] = cnt[rank[idx]] + 1;
-    }
-    for (let j: number = 1; j < maxk; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+    for (let j: number = 1; j < classes; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
     for (let i: number = n - 1; i >= 0; i--) {
       const idx: number = tmp[i];
       const key: number = rank[idx];
       cnt[key] = cnt[key] - 1;
       sa[cnt[key]] = idx;
     }
-    r[sa[0]] = 0;
+    // New ranks from the (first half, second half) pairs; the second half's
+    // rank of the previous suffix is carried over instead of read again.
+    let prev: number = sa[0];
+    let prevK: number = prev + k < n ? rank[prev + k] + 1 : 0;
+    r[prev] = 0;
     let newClasses: number = 1;
     for (let j: number = 1; j < n; j++) {
       const a: number = sa[j];
-      const b: number = sa[j - 1];
       const ka: number = a + k < n ? rank[a + k] + 1 : 0;
-      const kb: number = b + k < n ? rank[b + k] + 1 : 0;
-      if (rank[a] !== rank[b] || ka !== kb) { newClasses = newClasses + 1; }
+      if (rank[a] !== rank[prev] || ka !== prevK) { newClasses = newClasses + 1; }
       r[a] = newClasses - 1;
+      prev = a;
+      prevK = ka;
     }
-    for (let i: number = 0; i < n; i++) { rank[i] = r[i]; }
+    const swap: number[] = rank;
+    rank = r;
+    r = swap;
     classes = newClasses;
     k = k * 2;
     if (k >= n) { break; }
