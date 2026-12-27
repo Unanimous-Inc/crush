@@ -87,16 +87,21 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   `src/zip.tdm`): a gzip member's deflate body or a zip entry's deflate body
   is inflated, re-deflated smaller (hash-chain LZ77 with lazy matching and
   package-merge Huffman codes), and kept only when the new stream is smaller
-  and inflates back to the same bytes. The gzip header and CRC/length trailer
-  and the zip names, extra fields, comments, times and attributes are kept, so
-  the rewritten archive still unpacks to the same files. Spec:
+  and inflates back to the same bytes. A multi-member gzip is rewritten member
+  by member, and a zip64 archive is read through its zip64 end record and
+  zip64 extra fields and written back as zip64 when the result needs it. The
+  gzip header and CRC/length trailer and the zip names, extra fields,
+  comments, times and attributes are kept, so the rewritten archive still
+  unpacks to the same files. Spec:
   [docs/FORMAT.md](docs/FORMAT.md#deflate-recompression).
 
 ## What is not there yet
 
-* Deflate recompression covers single-member gzip and zip archives; zip64
-  archives and multi-member gzip are refused, and encrypted zip entries are
-  copied through unchanged.
+* Deflate recompression covers gzip (single- or multi-member) and zip
+  archives, including zip64 archives; encrypted zip entries are copied through
+  unchanged. A zip64 entry whose size or offset is past 4 GiB is written with
+  zip64 extra fields but has not been exercised at that size (the rewrite
+  holds the archive in memory).
 * Selective extraction (`-i`), overwrite control (`-f`), progress, worker
   threads and a configurable block shift or engine: the tandem build is
   single-threaded, always picks the smaller of LZ and BWT per block, and
@@ -150,6 +155,21 @@ load 12-13, outputs checked with Python's `gzip` and `zipfile`:
 
 The level-6 gzip is refused because the encoder does not beat zlib's level 6
 on this text; the level-1 stream is what recompression is for.
+
+Multi-member gzip and zip64 archives through `crush z` on the same 1 MiB
+slice, single-threaded, 3 reps, load 13-14 (user time is the median; wall
+time moved between 1.6 s and 3.2 s with the load), outputs checked with
+Python's `gzip` and `zipfile`:
+
+| input | before | after | user time |
+|---|---|---|---|
+| gzip, two level-1 members | 343,356 | 224,669 (1.53x smaller) | 1.59 s |
+| zip64, one level-1 entry | 342,728 | 223,851 (1.53x smaller) | 1.54 s |
+| zip, 65,536 stored entries (zip64 end record) | 5,745,046 | 5,745,046 (0 rewritten) | 0.43 s |
+
+The 65,536-entry archive has nothing to recompress; the rewrite is measured
+because its end record needs the zip64 form, and the output is a zip64
+archive Python's `zipfile` reads back with every entry.
 
 Content-defined blocks and multi-file archives, on the same 1 MiB slice and a
 tree built from it, single-threaded, 3 interleaved reps, load 17-22 (user time
