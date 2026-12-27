@@ -302,3 +302,72 @@ export fn bwtCums(freq: number[]): number[] {
   }
   return cum;
 }
+
+// rANS over the symbol stream, coded backwards so the decoder reads forward.
+// The state is 32 bits; arithmetic is done in doubles (not bitwise) because
+// the state passes 2^31 and tandem's bitwise operators are 32-bit signed.
+export fn bwtRansEncode(syms: number[], freq: number[], cum: number[]): number[] {
+  const n: number = syms.length;
+  const ctxs: number[] = bwtFill(n, 0);
+  let ctx: number = 0;
+  for (let i: number = 0; i < n; i++) {
+    ctxs[i] = ctx;
+    ctx = bwtNextCtx(syms[i]);
+  }
+  let state: number = BWT_RANS_L;
+  const out: number[] = [];
+  for (let i: number = n - 1; i >= 0; i--) {
+    const s: number = syms[i];
+    const c: number = ctxs[i];
+    const f: number = freq[c * BWT_SYMS + s];
+    const start: number = cum[c * BWT_SYMS + s];
+    const xmax: number = 524288 * f;
+    while (state >= xmax) {
+      out.push(state % 256);
+      state = Math.floor(state / 256);
+    }
+    state = Math.floor(state / f) * BWT_SCALE + (state % f) + start;
+  }
+  out.push(state % 256);
+  out.push(Math.floor(state / 256) % 256);
+  out.push(Math.floor(state / 65536) % 256);
+  out.push(Math.floor(state / 16777216) % 256);
+  const res: number[] = [];
+  for (let i: number = out.length - 1; i >= 0; i--) { res.push(out[i]); }
+  return res;
+}
+
+// Decode n symbols; returns [bytes consumed, ...symbols].
+export fn bwtRansDecode(src: number[], n: number, freq: number[], cum: number[]): number[] {
+  if (src.length < 4) { throw new Error("truncated rANS stream"); }
+  let state: number = src[0] + src[1] * 256 + src[2] * 65536 + src[3] * 16777216;
+  let pos: number = 4;
+  const out: number[] = [];
+  let ctx: number = 0;
+  const lut: number[] = bwtFill(BWT_NCTX * BWT_SCALE, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    const lbase: number = c * BWT_SCALE;
+    for (let s: number = 0; s < BWT_SYMS; s++) {
+      const f: number = freq[base + s];
+      const start: number = cum[base + s];
+      for (let k: number = 0; k < f; k++) { lut[lbase + start + k] = s; }
+    }
+  }
+  while (out.length < n) {
+    const slot: number = state % BWT_SCALE;
+    const s: number = lut[ctx * BWT_SCALE + slot];
+    const f: number = freq[ctx * BWT_SYMS + s];
+    const start: number = cum[ctx * BWT_SYMS + s];
+    state = f * Math.floor(state / BWT_SCALE) + slot - start;
+    while (state < BWT_RANS_L && pos < src.length) {
+      state = state * 256 + src[pos];
+      pos = pos + 1;
+    }
+    out.push(s);
+    ctx = bwtNextCtx(s);
+  }
+  const res: number[] = [pos];
+  for (let i: number = 0; i < out.length; i++) { res.push(out[i]); }
+  return res;
+}
