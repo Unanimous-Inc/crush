@@ -3,8 +3,10 @@
 A lossless compressor, written in tandem: its own container, an LZ engine, a
 BWT engine, a per-block chooser, and a command line. The roadmap (deflate
 recompression, rANS literals) is on `ref/rust-reference`, which holds the Rust
-implementation that proved the format — a reference to port from and an oracle
-for byte-for-byte comparisons, never an alternative build.
+implementation the port started from — a reference to port from, never an
+alternative build. That branch does not build as committed; the tandem BWT
+stream is pinned against an independent Python port instead (see
+[docs/FORMAT.md](docs/FORMAT.md#bwt-payload)).
 
 Version 0.1.0.
 
