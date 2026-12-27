@@ -43,11 +43,20 @@ fn w16(out: number[], v: number): void {
   out.push(Math.floor(v / 256) % 256);
 }
 
+fn rd64(b: number[], o: number): number {
+  return rd32(b, o) + rd32(b, o + 4) * 4294967296;
+}
+
 fn w32(out: number[], v: number): void {
   out.push(v % 256);
   out.push(Math.floor(v / 256) % 256);
   out.push(Math.floor(v / 65536) % 256);
   out.push(Math.floor(v / 16777216) % 256);
+}
+
+fn w64(out: number[], v: number): void {
+  w32(out, v % 4294967296);
+  w32(out, Math.floor(v / 4294967296));
 }
 
 fn findEocd(data: number[]): number {
@@ -75,12 +84,22 @@ export fn isZip(data: number[]): boolean {
 export fn recompressZip(data: number[]): ZipResult {
   const eocd: number = findEocd(data);
   if (eocd < 0) { throw new Error("not a zip: no end of central directory"); }
-  const count: number = rd16(data, eocd + 10);
-  const cdSize: number = rd32(data, eocd + 12);
-  const cdOff: number = rd32(data, eocd + 16);
+  let count: number = rd16(data, eocd + 10);
+  let cdSize: number = rd32(data, eocd + 12);
+  let cdOff: number = rd32(data, eocd + 16);
   const commentLen: number = rd16(data, eocd + 20);
   if (count === 0xFFFF || cdOff === 0xFFFFFFFF || cdSize === 0xFFFFFFFF) {
-    throw new Error("zip64 archives are not rewritten yet");
+    const loc: number = eocd - 20;
+    if (loc < 0 || rd32(data, loc) !== 0x07064b50) {
+      throw new Error("zip64 end record locator missing");
+    }
+    const zoff: number = rd64(data, loc + 8);
+    if (zoff + 56 > data.length || rd32(data, zoff) !== 0x06064b50) {
+      throw new Error("bad zip64 end record");
+    }
+    count = rd64(data, zoff + 32);
+    cdSize = rd64(data, zoff + 40);
+    cdOff = rd64(data, zoff + 48);
   }
   if (cdOff + cdSize > data.length) { throw new Error("central directory lies outside the file"); }
   const ents: ZipEnt[] = [];
