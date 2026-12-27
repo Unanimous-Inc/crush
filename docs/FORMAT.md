@@ -124,19 +124,25 @@ A BWT payload is a sequence of pieces, each at most 1 MiB of original bytes:
 | field | type | meaning |
 |---|---|---|
 | piece_len | u32 | original bytes in this piece |
-| primary | u32 | row of the sentinel suffix in the sorted rotations |
+| primary | u32 | row of the original string in the sorted rotations |
 | nsyms | u32 | symbols in the rANS stream |
-| freq | u16 × 4 × 258 | frequency table per context, little-endian |
+| freq | u16 × 4 × 259 | frequency table per context, little-endian |
 | stream | bytes | rANS state (4 bytes little-endian) then renormalisation bytes |
 
-The transform appends a sentinel that sorts before every byte, sorts the
-suffixes by prefix doubling with counting sort, and writes the last column
-without the sentinel row. Move-to-front turns runs of equal bytes into runs of
-zeroes; a run of `z` zeroes becomes RUNA (256) and RUNB (257) pairs in
-bijective base 2, and every other MTF index passes through as itself.
+The transform maps every data byte to `byte + 1` and appends a sentinel `0`,
+so the sentinel is strictly smaller than every data symbol even when the data
+contains zero bytes. It sorts the suffixes of that mapped string by prefix
+doubling with counting sort and writes the last column of all `piece_len + 1`
+rotations, sentinel row included. `primary` is the row of the original string,
+where the sentinel sits in the last column.
+
+Move-to-front runs over the 257-symbol alphabet (0..256) and turns runs of
+equal symbols into runs of zeroes; a run of `z` zeroes becomes RUNA (257) and
+RUNB (258) pairs in bijective base 2, and every other MTF index passes through
+as itself.
 
 The rANS coder uses four contexts chosen by the previous symbol: 0, 1..3,
-4..15, and 16..257. Frequencies are scaled to 4096 and every context's table
+4..15, and 16..258. Frequencies are scaled to 4096 and every context's table
 sums to 4096, including an empty context (which gives symbol 0 the whole
 scale). The encoder runs backwards from the last symbol and the decoder reads
 forward, so the stream starts with the 4-byte state.
