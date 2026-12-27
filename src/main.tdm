@@ -1,12 +1,12 @@
 // crush - the command line over the library in crush.tdm.
 
-import { compress, extract, list, verify } from "./crush.tdm";
+import { compress, extract, list, verify, blocks, kindName } from "./crush.tdm";
 
 fn usage(): void {
   println("crush - a lossless compressor (tandem)");
   println("  crush a <file> [-o out.cr]   archive");
   println("  crush x <archive.cr> [-o dir]  extract");
-  println("  crush l <archive.cr>         list");
+  println("  crush l [-v] <archive.cr>    list (with -v: each block's engine)");
   println("  crush t <archive.cr>         test integrity");
 }
 
@@ -16,10 +16,13 @@ fn main(): void {
   const cmd: string = args[0];
   let path: string = "";
   let outPath: string = "";
+  let verbose: boolean = false;
   for (let i: number = 1; i < args.length; i++) {
     if (args[i] === "-o" && i + 1 < args.length) {
       outPath = args[i + 1];
       i = i + 1;
+    } else if (args[i] === "-v") {
+      verbose = true;
     } else if (path === "") {
       path = args[i];
     }
@@ -36,8 +39,15 @@ fn main(): void {
     fs.writeFile(outPath, out);
     println("crush: " + base + " " + String(data.length) + " -> " + String(out.length) + " bytes");
   } else if (cmd === "l") {
-    for (const f of list(fs.readFileBytes(path))) {
+    const blob: number[] = fs.readFileBytes(path);
+    for (const f of list(blob)) {
       println(String(f.size) + "  " + f.path);
+    }
+    if (verbose) {
+      const bs = blocks(blob);
+      for (let i: number = 0; i < bs.length; i++) {
+        println("  block " + String(i) + "  " + kindName(bs[i].kind) + "  " + String(bs[i].rawSize) + " -> " + String(bs[i].encSize));
+      }
     }
   } else if (cmd === "t") {
     verify(fs.readFileBytes(path));
