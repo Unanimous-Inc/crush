@@ -198,4 +198,13 @@ assert(dirs(two).length === 0);
 assert(links(two).length === 0);
 assert(verify(two));
 
+// The trailer's whole-content checksum is checked, not just each block.
+let trailerBad: boolean = false;
+try {
+  const broken: number[] = multi.slice();
+  broken[broken.length - 1] = (broken[broken.length - 1] + 1) % 256;
+  verify(broken);
+} catch (e) { trailerBad = true; }
+assert(trailerBad);
+
 println("crush library ok");

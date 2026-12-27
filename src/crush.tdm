@@ -1294,16 +1294,23 @@ export fn links(blob: number[]): LinkInfo[] {
   return out;
 }
 
-// Decode every block and check its CRC; throws on a damaged archive, returns
-// true when the whole archive checks out.
+// Decode every block, check its CRC, and check the whole-content length and
+// CRC the trailer carries; throws on a damaged archive, returns true when the
+// whole archive checks out.
 export fn verify(blob: number[]): boolean {
   crcInit();
   const a: Archive = readArchive(blob);
+  let crc: number = 0xFFFFFFFF;
+  let len: number = 0;
   for (let i: number = 0; i < a.blocks.length; i++) {
     const raw: number[] = readBlock(blob, a, i);
     const rec: Rec = parseRecord(blob, a.blocks[i].off, a.blocks[i].recLen);
     if (crc32c(raw) !== rec.crc) { throw new Error("block checksum does not match"); }
+    crc = crcUpdate(crc, raw, 0, raw.length);
+    len = len + raw.length;
   }
+  if (len !== a.contentLen) { throw new Error("content length does not match the trailer"); }
+  if (((crc ^ 0xFFFFFFFF) >>> 0) !== a.contentCrc) { throw new Error("content checksum does not match the trailer"); }
   return true;
 }
 
