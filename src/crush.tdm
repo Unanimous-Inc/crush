@@ -98,6 +98,39 @@ class Cursor {
   }
 }
 
+// The inverse of putStr: a varint length, then that many UTF-8 bytes decoded
+// back into code points.
+fn readStr(c: Cursor): string {
+  const n: number = c.varint();
+  let s: string = "";
+  let i: number = 0;
+  while (i < n) {
+    const b: number = c.u8();
+    i = i + 1;
+    if (b < 0x80) {
+      s = s + String.fromCodePoint(b);
+    } else if (b < 0xE0 && i < n) {
+      const b2: number = c.u8();
+      i = i + 1;
+      s = s + String.fromCodePoint(((b & 0x1F) << 6) | (b2 & 0x3F));
+    } else if (b < 0xF0 && i + 1 < n) {
+      const b2: number = c.u8();
+      const b3: number = c.u8();
+      i = i + 2;
+      s = s + String.fromCodePoint(((b & 0x0F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F));
+    } else if (i + 2 < n) {
+      const b2: number = c.u8();
+      const b3: number = c.u8();
+      const b4: number = c.u8();
+      i = i + 3;
+      s = s + String.fromCodePoint(((b & 0x07) << 18) | ((b2 & 0x3F) << 12) | ((b3 & 0x3F) << 6) | (b4 & 0x3F));
+    } else {
+      throw new Error("bad UTF-8 in index string");
+    }
+  }
+  return s;
+}
+
 fn putU32(out: number[], v: number): void {
   let x: number = v;
   for (let i: number = 0; i < 4; i++) {
@@ -114,11 +147,31 @@ fn putU64(out: number[], v: number): void {
   }
 }
 
+// A string is written as its UTF-8 bytes: varint length, then the bytes. A
+// path with a non-ASCII name must survive the round trip, so the code points
+// are encoded rather than cut to their low byte.
 fn putStr(out: number[], s: string): void {
-  putVarint(out, s.length);
+  const bytes: number[] = [];
   for (let i: number = 0; i < s.length; i++) {
-    out.push(s.charCodeAt(i) & 0xFF);
+    const cp: number = s.charCodeAt(i);
+    if (cp < 0x80) {
+      bytes.push(cp);
+    } else if (cp < 0x800) {
+      bytes.push(0xC0 | (cp >> 6));
+      bytes.push(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+      bytes.push(0xE0 | (cp >> 12));
+      bytes.push(0x80 | ((cp >> 6) & 0x3F));
+      bytes.push(0x80 | (cp & 0x3F));
+    } else {
+      bytes.push(0xF0 | (cp >> 18));
+      bytes.push(0x80 | ((cp >> 12) & 0x3F));
+      bytes.push(0x80 | ((cp >> 6) & 0x3F));
+      bytes.push(0x80 | (cp & 0x3F));
+    }
   }
+  putVarint(out, bytes.length);
+  for (let k: number = 0; k < bytes.length; k++) { out.push(bytes[k]); }
 }
 
 // --------------------------------------------------------------- range coder
@@ -709,11 +762,30 @@ class Rec {
 class FileEnt {
   path: string = "";
   size: number = 0;
+  mode: number = 0;
+  secs: number = 0;
+  nanos: number = 0;
   blocks: number[] = [];
+}
+
+class DirEnt {
+  path: string = "";
+  mode: number = 0;
+  secs: number = 0;
+  nanos: number = 0;
+}
+
+class LinkEnt {
+  path: string = "";
+  target: string = "";
+  secs: number = 0;
+  nanos: number = 0;
 }
 
 class Archive {
   files: FileEnt[] = [];
+  dirs: DirEnt[] = [];
+  links: LinkEnt[] = [];
   blocks: Rec[] = [];
   contentLen: number = 0;
   contentCrc: number = 0;
@@ -805,19 +877,31 @@ fn addFileArc(out: number[], pos: number[], files: FileEnt[], blocks: Rec[], dat
   files.push(fe);
 }
 
-fn buildIndex(files: FileEnt[], blocks: Rec[]): number[] {
+// Signed integers in the index (a block id delta, an mtime in seconds) are
+// zigzagged so that a small step either way stays one varint byte.
+fn zigzag(v: number): number {
+  if (v >= 0) { return v * 2; }
+  return -v * 2 - 1;
+}
+
+fn unzigzag(u: number): number {
+  if (u % 2 === 0) { return u / 2; }
+  return -(u + 1) / 2;
+}
+
+fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[]): number[] {
   const out: number[] = [1];
   putVarint(out, files.length);
   for (const f of files) {
     putStr(out, f.path);
-    putVarint(out, 0);
-    putVarint(out, 0);
-    putVarint(out, 0);
+    putVarint(out, f.mode);
+    putVarint(out, zigzag(f.secs));
+    putVarint(out, f.nanos);
     putVarint(out, f.size);
     putVarint(out, f.blocks.length);
     let prev: number = 0;
     for (const b of f.blocks) {
-      putVarint(out, b - prev + 1000000000);
+      putVarint(out, zigzag(b - prev));
       prev = b;
     }
   }
@@ -831,8 +915,20 @@ fn buildIndex(files: FileEnt[], blocks: Rec[]): number[] {
     if (b.kind === KIND_REF) { putVarint(out, b.target); }
     prevOff = b.off;
   }
-  putVarint(out, 0);
-  putVarint(out, 0);
+  putVarint(out, dirs.length);
+  for (const d of dirs) {
+    putStr(out, d.path);
+    putVarint(out, d.mode);
+    putVarint(out, zigzag(d.secs));
+    putVarint(out, d.nanos);
+  }
+  putVarint(out, links.length);
+  for (const l of links) {
+    putStr(out, l.path);
+    putStr(out, l.target);
+    putVarint(out, zigzag(l.secs));
+    putVarint(out, l.nanos);
+  }
   return out;
 }
 
@@ -884,19 +980,16 @@ fn readArchive(buf: number[]): Archive {
   const nf: number = c.varint();
   for (let i: number = 0; i < nf; i++) {
     const fe: FileEnt = new FileEnt();
-    const nlen: number = c.varint();
-    let name: string = "";
-    for (let k: number = 0; k < nlen; k++) { name = name + String.fromCharCode(c.u8()); }
-    fe.path = name;
-    c.varint();
-    c.varint();
-    c.varint();
+    fe.path = readStr(c);
+    fe.mode = c.varint();
+    fe.secs = unzigzag(c.varint());
+    fe.nanos = c.varint();
     fe.size = c.varint();
     const nb: number = c.varint();
     let prev: number = 0;
     for (let k: number = 0; k < nb; k++) {
-      const v: number = c.varint() - 1000000000;
-      const id: number = prev + v;
+      const id: number = prev + unzigzag(c.varint());
+      if (id < 0) { throw new Error("block id out of range"); }
       fe.blocks.push(id);
       prev = id;
     }
@@ -913,6 +1006,24 @@ fn readArchive(buf: number[]): Archive {
     if (r.kind === KIND_REF) { r.target = c.varint(); }
     prevOff = r.off;
     a.blocks.push(r);
+  }
+  const nd: number = c.varint();
+  for (let i: number = 0; i < nd; i++) {
+    const de: DirEnt = new DirEnt();
+    de.path = readStr(c);
+    de.mode = c.varint();
+    de.secs = unzigzag(c.varint());
+    de.nanos = c.varint();
+    a.dirs.push(de);
+  }
+  const nl: number = c.varint();
+  for (let i: number = 0; i < nl; i++) {
+    const le: LinkEnt = new LinkEnt();
+    le.path = readStr(c);
+    le.target = readStr(c);
+    le.secs = unzigzag(c.varint());
+    le.nanos = c.varint();
+    a.links.push(le);
   }
   return a;
 }
@@ -940,11 +1051,27 @@ fn readBlock(buf: number[], a: Archive, id: number): number[] {
 export interface Entry {
   path: string;
   data: number[];
+  mode: number;
+  mtime: number;
 }
 
 export interface FileInfo {
   path: string;
   size: number;
+  mode: number;
+  mtime: number;
+}
+
+export interface DirInfo {
+  path: string;
+  mode: number;
+  mtime: number;
+}
+
+export interface LinkInfo {
+  path: string;
+  target: string;
+  mtime: number;
 }
 
 // Compress data into a .cr archive holding one file named name.
@@ -963,7 +1090,7 @@ export fn compress(data: number[], name: string): number[] {
   const seenIds: number[] = [];
   const content: number[] = [0xFFFFFFFF, 0];
   addFileArc(out, pos, files, blocks, data, name, seenHashes, seenIds, content);
-  const index: number[] = buildIndex(files, blocks);
+  const index: number[] = buildIndex(files, blocks, [], []);
   const indexOff: number = out.length;
   for (let i: number = 0; i < index.length; i++) { out.push(index[i]); }
   for (let i: number = 0; i < 4; i++) { out.push(TRAILER_MAGIC[i]); }
@@ -988,7 +1115,7 @@ export fn extract(blob: number[]): Entry[] {
       for (let i: number = 0; i < raw.length; i++) { data.push(raw[i]); }
     }
     if (data.length !== f.size) { throw new Error("file came out the wrong size"); }
-    const e: Entry = { path: f.path, data: data };
+    const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
     out.push(e);
   }
   return out;
@@ -1000,7 +1127,31 @@ export fn list(blob: number[]): FileInfo[] {
   const a: Archive = readArchive(blob);
   const out: FileInfo[] = [];
   for (const f of a.files) {
-    const e: FileInfo = { path: f.path, size: f.size };
+    const e: FileInfo = { path: f.path, size: f.size, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
+    out.push(e);
+  }
+  return out;
+}
+
+// The directories in the archive, with their modes and times.
+export fn dirs(blob: number[]): DirInfo[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: DirInfo[] = [];
+  for (const d of a.dirs) {
+    const e: DirInfo = { path: d.path, mode: d.mode, mtime: d.secs + d.nanos / 1000000000 };
+    out.push(e);
+  }
+  return out;
+}
+
+// The symlinks in the archive, with their targets and times.
+export fn links(blob: number[]): LinkInfo[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: LinkInfo[] = [];
+  for (const l of a.links) {
+    const e: LinkInfo = { path: l.path, target: l.target, mtime: l.secs + l.nanos / 1000000000 };
     out.push(e);
   }
   return out;

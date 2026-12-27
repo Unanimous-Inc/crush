@@ -1,5 +1,5 @@
 // The library surface, through the same import a consumer's package uses.
-import { compress, extract, list, verify, blocks, kindName } from "../src/crush.tdm";
+import { compress, extract, list, dirs, links, verify, blocks, kindName } from "../src/crush.tdm";
 
 const data: number[] = [];
 let x: number = 12345;
@@ -19,6 +19,11 @@ const info = list(blob);
 assert(info.length === 1);
 assert(info[0].path === "data.bin");
 assert(info[0].size === data.length);
+// compress() stores a plain file: mode 0644, no time, no directories or links.
+assert(info[0].mode === 420);
+assert(info[0].mtime === 0);
+assert(dirs(blob).length === 0);
+assert(links(blob).length === 0);
 
 const files = extract(blob);
 assert(files.length === 1);
@@ -104,5 +109,10 @@ assert(rndBlocks.length === 1);
 assert(rndBlocks[0].kind === 1);
 assert(kindName(rndBlocks[0].kind) === "store");
 assert(verify(rndBlob));
+
+// A non-ASCII path survives the index as UTF-8 bytes.
+const uniBlob: number[] = compress([1, 2, 3], "caf\u00e9/\u65e5\u672c.txt");
+assert(list(uniBlob)[0].path === "caf\u00e9/\u65e5\u672c.txt");
+assert(extract(uniBlob)[0].path === "caf\u00e9/\u65e5\u672c.txt");
 
 println("crush library ok");
