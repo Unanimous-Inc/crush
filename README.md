@@ -8,7 +8,7 @@ alternative build. That branch does not build as committed; the tandem BWT
 stream is pinned against an independent Python port instead (see
 [docs/FORMAT.md](docs/FORMAT.md#bwt-payload)).
 
-Version 0.1.0.
+Version 0.2.0.
 
 ## Build and run
 
@@ -26,7 +26,7 @@ crush t <archive.cr>             test an archive's integrity
 
 ## Use it as a library
 
-`src/crush.tdm` is the package entry (`package.tdm` names it), so a project
+`src/crush.tdm` is the package entry (`loki.toon` names it), so a project
 that resolves the loki catalog entry can import it by name:
 
 ```tandem
