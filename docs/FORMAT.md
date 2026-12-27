@@ -95,6 +95,13 @@ Extraction refuses an entry whose path is absolute or has a `..` component,
 before writing anything, so a hostile archive cannot write outside the output
 directory.
 
+A selective extractor (`extractSelected`, `crush x -i PATH`) reads the index,
+keeps the files whose path matches a filter, and decodes only those files'
+blocks; a block shared by a matching and a non-matching file is decoded once,
+for the matching file. A filter names a file exactly or a folder by its path
+prefix: `dir` or `dir/` matches `dir/a` and `dir/sub/b`, never `dir2/a`. The
+same filter set drives `listSelected` and `crush l -i`.
+
 ## Trailer
 
 The last 32 bytes of the file:
