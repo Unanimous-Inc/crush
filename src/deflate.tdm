@@ -1,0 +1,649 @@
+// DEFLATE (RFC 1951) both ways, so an existing deflate stream can be decoded
+// and re-encoded smaller while the bytes it stands for stay identical.
+//
+// The stream layout follows the Rust reference on ref/rust-reference, with
+// its package-merge corrected: the code-length list is merged with the
+// original coins at every level and run max_bits - 1 times, so no code is
+// longer than the limit and the lengths satisfy the Kraft equality. The
+// stored fallback splits data into 65535-byte blocks instead of assuming one
+// fits in a u16.
+
+const LEN_BASE: number[] = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+  163, 195, 227, 258,
+];
+const LEN_EXTRA: number[] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: number[] = [
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+  2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: number[] = [
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+  13,
+];
+const CL_ORDER: number[] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+const DEFLATE_WIN: number = 32768;
+const DEFLATE_MAX_MATCH: number = 258;
+const DEFLATE_CHAIN: number = 64;
+const DEFLATE_HASH: number = 32768;
+
+fn fillNum(n: number, v: number): number[] {
+  const a: number[] = [];
+  for (let i: number = 0; i < n; i++) { a.push(v); }
+  return a;
+}
+
+// ---------------------------------------------------------------- bit reader
+
+class BitReader {
+  buf: number[];
+  pos: number = 0;
+  bits: number = 0;
+  have: number = 0;
+  constructor(b: number[]) { this.buf = b; }
+  fill(): void {
+    while (this.have <= 24 && this.pos < this.buf.length) {
+      this.bits = this.bits + this.buf[this.pos] * Math.pow(2, this.have);
+      this.pos = this.pos + 1;
+      this.have = this.have + 8;
+    }
+  }
+  take(n: number): number {
+    if (n === 0) { return 0; }
+    if (this.have < n) { this.fill(); }
+    if (this.have < n) { throw new Error("deflate stream ended mid-symbol"); }
+    const p: number = Math.pow(2, n);
+    const v: number = this.bits % p;
+    this.bits = Math.floor(this.bits / p);
+    this.have = this.have - n;
+    return v;
+  }
+  bit(): number { return this.take(1); }
+  consumed(align: boolean): number {
+    const whole: number = this.pos * 8 - this.have;
+    if (align) { return Math.floor((whole + 7) / 8); }
+    return Math.floor(whole / 8);
+  }
+}
+
+// ------------------------------------------------------------ huffman decode
+
+class Huff {
+  counts: number[] = [];
+  symbols: number[] = [];
+  constructor(lengths: number[]) {
+    const counts: number[] = fillNum(16, 0);
+    let any: boolean = false;
+    for (let i: number = 0; i < lengths.length; i++) {
+      const l: number = lengths[i];
+      if (l > 15) { throw new Error("deflate code longer than 15 bits"); }
+      if (l > 0) {
+        counts[l] = counts[l] + 1;
+        any = true;
+      }
+    }
+    let left: number = 1;
+    for (let bits: number = 1; bits < 16; bits++) {
+      left = left * 2;
+      left = left - counts[bits];
+      if (left < 0 && any) { throw new Error("over-subscribed deflate code"); }
+    }
+    const offs: number[] = fillNum(16, 0);
+    for (let bits: number = 1; bits < 15; bits++) { offs[bits + 1] = offs[bits] + counts[bits]; }
+    const symbols: number[] = fillNum(lengths.length, 0);
+    for (let sym: number = 0; sym < lengths.length; sym++) {
+      const l: number = lengths[sym];
+      if (l > 0) {
+        symbols[offs[l]] = sym;
+        offs[l] = offs[l] + 1;
+      }
+    }
+    this.counts = counts;
+    this.symbols = symbols;
+  }
+  decode(r: BitReader): number {
+    let code: number = 0;
+    let first: number = 0;
+    let index: number = 0;
+    for (let bits: number = 1; bits < 16; bits++) {
+      code = code * 2 + r.bit();
+      const c: number = this.counts[bits];
+      if (code - c < first) { return this.symbols[index + (code - first)]; }
+      index = index + c;
+      first = (first + c) * 2;
+      code = code * 2;
+    }
+    throw new Error("deflate code not in the table");
+  }
+}
+
+fn fixedLitLengths(): number[] {
+  const lit: number[] = [];
+  for (let i: number = 0; i < 288; i++) {
+    if (i < 144) { lit.push(8); }
+    else if (i < 256) { lit.push(9); }
+    else if (i < 280) { lit.push(7); }
+    else { lit.push(8); }
+  }
+  return lit;
+}
+
+export interface InflateResult {
+  data: number[];
+  used: number;
+}
+
+// Inflate a raw deflate stream. Returns the bytes and the number of input
+// bytes the stream occupied, rounded up to a byte.
+export fn inflate(src: number[]): InflateResult {
+  let r: BitReader = new BitReader(src);
+  const out: number[] = [];
+  let done: boolean = false;
+  while (!done) {
+    const last: number = r.bit();
+    const kind: number = r.take(2);
+    if (kind === 3) { throw new Error("reserved deflate block type"); }
+    if (kind === 0) {
+      const p: number = r.consumed(true);
+      if (p + 4 > src.length) { throw new Error("stored block header runs past the input"); }
+      const len: number = src[p] + src[p + 1] * 256;
+      const nlen: number = src[p + 2] + src[p + 3] * 256;
+      if (len !== 65535 - nlen) { throw new Error("stored block length does not match its complement"); }
+      if (p + 4 + len > src.length) { throw new Error("stored block runs past the input"); }
+      for (let i: number = 0; i < len; i++) { out.push(src[p + 4 + i]); }
+      r = new BitReader(src);
+      r.pos = p + 4 + len;
+    } else {
+      let lit: Huff;
+      let dist: Huff;
+      if (kind === 1) {
+        lit = new Huff(fixedLitLengths());
+        dist = new Huff(fillNum(32, 5));
+      } else {
+        const hlit: number = r.take(5) + 257;
+        const hdist: number = r.take(5) + 1;
+        const hclen: number = r.take(4) + 4;
+        const clLens: number[] = fillNum(19, 0);
+        for (let i: number = 0; i < hclen; i++) { clLens[CL_ORDER[i]] = r.take(3); }
+        const cl: Huff = new Huff(clLens);
+        const lens: number[] = [];
+        while (lens.length < hlit + hdist) {
+          const sym: number = cl.decode(r);
+          if (sym <= 15) {
+            lens.push(sym);
+          } else if (sym === 16) {
+            if (lens.length === 0) { throw new Error("repeat with no previous length"); }
+            const prev: number = lens[lens.length - 1];
+            const n: number = 3 + r.take(2);
+            for (let k: number = 0; k < n; k++) { lens.push(prev); }
+          } else if (sym === 17) {
+            const n: number = 3 + r.take(3);
+            for (let k: number = 0; k < n; k++) { lens.push(0); }
+          } else if (sym === 18) {
+            const n: number = 11 + r.take(7);
+            for (let k: number = 0; k < n; k++) { lens.push(0); }
+          } else {
+            throw new Error("bad code length symbol");
+          }
+        }
+        if (lens.length !== hlit + hdist) { throw new Error("code length table overruns its declared size"); }
+        lit = new Huff(lens.slice(0, hlit));
+        dist = new Huff(lens.slice(hlit));
+      }
+      let blockDone: boolean = false;
+      while (!blockDone) {
+        const sym: number = lit.decode(r);
+        if (sym < 256) {
+          out.push(sym);
+        } else if (sym === 256) {
+          blockDone = true;
+        } else {
+          const li: number = sym - 257;
+          if (li >= 29) { throw new Error("length symbol out of range"); }
+          const len: number = LEN_BASE[li] + r.take(LEN_EXTRA[li]);
+          const di: number = dist.decode(r);
+          if (di >= 30) { throw new Error("distance symbol out of range"); }
+          const d: number = DIST_BASE[di] + r.take(DIST_EXTRA[di]);
+          if (d > out.length) { throw new Error("distance reaches before the start of the output"); }
+          const start: number = out.length - d;
+          for (let k: number = 0; k < len; k++) { out.push(out[start + k]); }
+        }
+      }
+    }
+    if (last === 1) { done = true; }
+  }
+  const res: InflateResult = { data: out, used: r.consumed(true) };
+  return res;
+}
+
+// ------------------------------------------------------------------- encoder
+
+class BitWriter {
+  out: number[] = [];
+  bits: number = 0;
+  have: number = 0;
+  put(v: number, n: number): void {
+    if (n === 0) { return; }
+    const mask: number = Math.pow(2, n);
+    this.bits = this.bits + (v % mask) * Math.pow(2, this.have);
+    this.have = this.have + n;
+    while (this.have >= 8) {
+      this.out.push(this.bits % 256);
+      this.bits = Math.floor(this.bits / 256);
+      this.have = this.have - 8;
+    }
+  }
+  putCode(code: number, len: number): void {
+    let rev: number = 0;
+    for (let i: number = 0; i < len; i++) {
+      rev = rev * 2 + (Math.floor(code / Math.pow(2, i)) % 2);
+    }
+    this.put(rev, len);
+  }
+  align(): void {
+    if (this.have > 0) {
+      this.out.push(this.bits % 256);
+      this.bits = 0;
+      this.have = 0;
+    }
+  }
+  finish(): number[] {
+    this.align();
+    return this.out;
+  }
+}
+
+// Code lengths for freqs limited to max_bits, by package-merge. The list at
+// each level is the original coins merged with the packages of the previous
+// level, truncated to 2n - 2 coins, and the loop runs max_bits - 1 times.
+fn codeLengths(freqs: number[], maxBits: number): number[] {
+  const n: number = freqs.length;
+  const lens: number[] = fillNum(n, 0);
+  const used: number[] = [];
+  for (let i: number = 0; i < n; i++) { if (freqs[i] > 0) { used.push(i); } }
+  if (used.length === 0) { return lens; }
+  if (used.length === 1) {
+    lens[used[0]] = 1;
+    return lens;
+  }
+  const nodeSym: number[] = [];
+  const nodeLeft: number[] = [];
+  const nodeRight: number[] = [];
+  const nodeWeight: number[] = [];
+  const orig: number[] = [];
+  for (let i: number = 0; i < used.length; i++) {
+    const id: number = nodeSym.length;
+    nodeSym.push(used[i]);
+    nodeLeft.push(-1);
+    nodeRight.push(-1);
+    nodeWeight.push(freqs[used[i]]);
+    orig.push(id);
+  }
+  for (let i: number = 1; i < orig.length; i++) {
+    const id: number = orig[i];
+    const w: number = nodeWeight[id];
+    let j: number = i - 1;
+    while (j >= 0 && nodeWeight[orig[j]] > w) {
+      orig[j + 1] = orig[j];
+      j = j - 1;
+    }
+    orig[j + 1] = id;
+  }
+  let pool: number[] = orig.slice();
+  const keep: number = 2 * used.length - 2;
+  for (let level: number = 0; level < maxBits - 1; level++) {
+    const pairs: number[] = [];
+    let i: number = 0;
+    while (i + 1 < pool.length) {
+      const a: number = pool[i];
+      const b: number = pool[i + 1];
+      const id: number = nodeSym.length;
+      nodeSym.push(-1);
+      nodeLeft.push(a);
+      nodeRight.push(b);
+      nodeWeight.push(nodeWeight[a] + nodeWeight[b]);
+      pairs.push(id);
+      i = i + 2;
+    }
+    const m: number[] = [];
+    let a: number = 0;
+    let b: number = 0;
+    while (a < orig.length && b < pairs.length) {
+      if (nodeWeight[orig[a]] <= nodeWeight[pairs[b]]) {
+        m.push(orig[a]);
+        a = a + 1;
+      } else {
+        m.push(pairs[b]);
+        b = b + 1;
+      }
+    }
+    while (a < orig.length) { m.push(orig[a]); a = a + 1; }
+    while (b < pairs.length) { m.push(pairs[b]); b = b + 1; }
+    pool = m.slice(0, keep);
+  }
+  const stack: number[] = [];
+  for (let i: number = 0; i < pool.length; i++) {
+    stack.push(pool[i]);
+    while (stack.length > 0) {
+      const id: number = stack[stack.length - 1];
+      stack.pop();
+      if (nodeSym[id] >= 0) {
+        lens[nodeSym[id]] = lens[nodeSym[id]] + 1;
+      } else {
+        stack.push(nodeLeft[id]);
+        stack.push(nodeRight[id]);
+      }
+    }
+  }
+  return lens;
+}
+
+fn canonicalCodes(lens: number[]): number[] {
+  const blCount: number[] = fillNum(16, 0);
+  for (let i: number = 0; i < lens.length; i++) {
+    if (lens[i] > 0) { blCount[lens[i]] = blCount[lens[i]] + 1; }
+  }
+  const next: number[] = fillNum(16, 0);
+  let code: number = 0;
+  for (let bits: number = 1; bits < 16; bits++) {
+    code = (code + blCount[bits - 1]) * 2;
+    next[bits] = code;
+  }
+  const out: number[] = fillNum(lens.length, 0);
+  for (let i: number = 0; i < lens.length; i++) {
+    const l: number = lens[i];
+    if (l > 0) {
+      out[i] = next[l];
+      next[l] = next[l] + 1;
+    }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ LZ77 parsing
+
+export interface Tokens {
+  kind: number[];
+  a: number[];
+  b: number[];
+}
+
+fn hash3(data: number[], p: number): number {
+  return (((data[p] * 257) + data[p + 1]) * 257 + data[p + 2]) % DEFLATE_HASH;
+}
+
+// A hash-chain LZ77 parser limited to the 32 KiB window and 258-byte matches
+// that deflate allows. Greedy with one step of lazy matching, which is what
+// zlib's best setting does; the Huffman stage that follows is what makes the
+// result smaller than a stock encoder.
+export fn parseTokens(data: number[]): Tokens {
+  const n: number = data.length;
+  const kind: number[] = [];
+  const a: number[] = [];
+  const b: number[] = [];
+  const head: number[] = fillNum(DEFLATE_HASH, -1);
+  const prev: number[] = fillNum(n > 1 ? n : 1, -1);
+  let ins: number = 0;
+  let p: number = 0;
+  while (p < n) {
+    while (ins < p && ins + 3 <= n) {
+      const k: number = hash3(data, ins);
+      prev[ins] = head[k];
+      head[k] = ins;
+      ins = ins + 1;
+    }
+    let bestLen: number = 0;
+    let bestDist: number = 0;
+    if (p + 3 <= n) {
+      let cur: number = head[hash3(data, p)];
+      let steps: number = 0;
+      while (cur >= 0 && steps < DEFLATE_CHAIN) {
+        if (cur >= p || p - cur > DEFLATE_WIN) { break; }
+        let l: number = 0;
+        const lim: number = Math.min(n - p, DEFLATE_MAX_MATCH);
+        while (l < lim && data[cur + l] === data[p + l]) { l = l + 1; }
+        if (l > bestLen) {
+          bestLen = l;
+          bestDist = p - cur;
+          if (l >= DEFLATE_MAX_MATCH) { break; }
+        }
+        const nx: number = prev[cur];
+        if (nx < 0 || nx >= cur) { break; }
+        cur = nx;
+        steps = steps + 1;
+      }
+    }
+    if (bestLen >= 3) {
+      let lazy: boolean = false;
+      if (p + 1 < n && p + 1 + 3 <= n) {
+        if (ins <= p && p + 3 <= n) {
+          const k: number = hash3(data, p);
+          prev[p] = head[k];
+          head[k] = p;
+          ins = p + 1;
+        }
+        let cur2: number = head[hash3(data, p + 1)];
+        let steps2: number = 0;
+        let l2: number = 0;
+        while (cur2 >= 0 && steps2 < DEFLATE_CHAIN) {
+          if (cur2 >= p + 1 || p + 1 - cur2 > DEFLATE_WIN) { break; }
+          let l: number = 0;
+          const lim: number = Math.min(n - (p + 1), DEFLATE_MAX_MATCH);
+          while (l < lim && data[cur2 + l] === data[p + 1 + l]) { l = l + 1; }
+          if (l > l2) {
+            l2 = l;
+            if (l >= DEFLATE_MAX_MATCH) { break; }
+          }
+          const nx: number = prev[cur2];
+          if (nx < 0 || nx >= cur2) { break; }
+          cur2 = nx;
+          steps2 = steps2 + 1;
+        }
+        if (l2 > bestLen + 1) { lazy = true; }
+      }
+      if (lazy) {
+        kind.push(0);
+        a.push(data[p]);
+        b.push(0);
+        p = p + 1;
+      } else {
+        kind.push(1);
+        a.push(bestLen);
+        b.push(bestDist);
+        p = p + bestLen;
+      }
+    } else {
+      kind.push(0);
+      a.push(data[p]);
+      b.push(0);
+      p = p + 1;
+    }
+  }
+  const t: Tokens = { kind: kind, a: a, b: b };
+  return t;
+}
+
+fn emitBlock(w: BitWriter, toks: Tokens, last: boolean): void {
+  const litFreq: number[] = fillNum(286, 0);
+  const distFreq: number[] = fillNum(30, 0);
+  for (let i: number = 0; i < toks.kind.length; i++) {
+    if (toks.kind[i] === 0) {
+      litFreq[toks.a[i]] = litFreq[toks.a[i]] + 1;
+    } else {
+      const len: number = toks.a[i];
+      let li: number = 28;
+      while (li > 0 && len < LEN_BASE[li]) { li = li - 1; }
+      litFreq[257 + li] = litFreq[257 + li] + 1;
+      const dist: number = toks.b[i];
+      let di: number = 29;
+      while (di > 0 && dist < DIST_BASE[di]) { di = di - 1; }
+      distFreq[di] = distFreq[di] + 1;
+    }
+  }
+  litFreq[256] = 1;
+  const litLens: number[] = codeLengths(litFreq, 15);
+  const distLens: number[] = codeLengths(distFreq, 15);
+  const allLens: number[] = [];
+  for (let i: number = 0; i < litLens.length; i++) { allLens.push(litLens[i]); }
+  for (let i: number = 0; i < distLens.length; i++) { allLens.push(distLens[i]); }
+  const clSym: number[] = [];
+  const clExtra: number[] = [];
+  const clBits: number[] = [];
+  let i: number = 0;
+  while (i < allLens.length) {
+    const l: number = allLens[i];
+    let run: number = 1;
+    while (i + run < allLens.length && allLens[i + run] === l) { run = run + 1; }
+    if (l === 0) {
+      let left: number = run;
+      while (left > 0) {
+        if (left >= 11) {
+          const nn: number = Math.min(left, 138);
+          clSym.push(18);
+          clExtra.push(nn - 11);
+          clBits.push(7);
+          left = left - nn;
+        } else if (left >= 3) {
+          clSym.push(17);
+          clExtra.push(left - 3);
+          clBits.push(3);
+          left = 0;
+        } else {
+          clSym.push(0);
+          clExtra.push(0);
+          clBits.push(0);
+          left = left - 1;
+        }
+      }
+    } else {
+      clSym.push(l);
+      clExtra.push(0);
+      clBits.push(0);
+      let left: number = run - 1;
+      while (left > 0) {
+        if (left >= 3) {
+          const nn: number = Math.min(left, 6);
+          clSym.push(16);
+          clExtra.push(nn - 3);
+          clBits.push(2);
+          left = left - nn;
+        } else {
+          clSym.push(l);
+          clExtra.push(0);
+          clBits.push(0);
+          left = left - 1;
+        }
+      }
+    }
+    i = i + run;
+  }
+  const clFreq: number[] = fillNum(19, 0);
+  for (let k: number = 0; k < clSym.length; k++) { clFreq[clSym[k]] = clFreq[clSym[k]] + 1; }
+  const clLens: number[] = codeLengths(clFreq, 7);
+  const clCodes: number[] = canonicalCodes(clLens);
+  let hclen: number = 19;
+  while (hclen > 4 && clLens[CL_ORDER[hclen - 1]] === 0) { hclen = hclen - 1; }
+  w.put(last ? 1 : 0, 1);
+  w.put(2, 2);
+  w.put(286 - 257, 5);
+  w.put(30 - 1, 5);
+  w.put(hclen - 4, 4);
+  for (let k: number = 0; k < hclen; k++) { w.put(clLens[CL_ORDER[k]], 3); }
+  for (let k: number = 0; k < clSym.length; k++) {
+    w.putCode(clCodes[clSym[k]], clLens[clSym[k]]);
+    if (clBits[k] > 0) { w.put(clExtra[k], clBits[k]); }
+  }
+  const litCodes: number[] = canonicalCodes(litLens);
+  const distCodes: number[] = canonicalCodes(distLens);
+  for (let k: number = 0; k < toks.kind.length; k++) {
+    if (toks.kind[k] === 0) {
+      const lit: number = toks.a[k];
+      w.putCode(litCodes[lit], litLens[lit]);
+    } else {
+      const len: number = toks.a[k];
+      let li: number = 28;
+      while (li > 0 && len < LEN_BASE[li]) { li = li - 1; }
+      const s: number = 257 + li;
+      w.putCode(litCodes[s], litLens[s]);
+      if (LEN_EXTRA[li] > 0) { w.put(len - LEN_BASE[li], LEN_EXTRA[li]); }
+      const dist: number = toks.b[k];
+      let di: number = 29;
+      while (di > 0 && dist < DIST_BASE[di]) { di = di - 1; }
+      w.putCode(distCodes[di], distLens[di]);
+      if (DIST_EXTRA[di] > 0) { w.put(dist - DIST_BASE[di], DIST_EXTRA[di]); }
+    }
+  }
+  w.putCode(litCodes[256], litLens[256]);
+}
+
+fn storedBlocks(data: number[]): number[] {
+  const out: number[] = [];
+  if (data.length === 0) {
+    out.push(1);
+    out.push(0);
+    out.push(0);
+    out.push(255);
+    out.push(255);
+    return out;
+  }
+  let pos: number = 0;
+  while (pos < data.length) {
+    let end: number = pos + 65535;
+    if (end > data.length) { end = data.length; }
+    const len: number = end - pos;
+    out.push(pos + len >= data.length ? 1 : 0);
+    out.push(len % 256);
+    out.push(Math.floor(len / 256) % 256);
+    const nlen: number = 65535 - len;
+    out.push(nlen % 256);
+    out.push(Math.floor(nlen / 256) % 256);
+    for (let i: number = pos; i < end; i++) { out.push(data[i]); }
+    pos = end;
+  }
+  return out;
+}
+
+// Deflate data: one dynamic Huffman block over the parsed tokens, or stored
+// blocks when that does not come out smaller.
+export fn deflate(data: number[]): number[] {
+  const toks: Tokens = parseTokens(data);
+  const w: BitWriter = new BitWriter();
+  emitBlock(w, toks, true);
+  const coded: number[] = w.finish();
+  if (coded.length >= data.length + 5) { return storedBlocks(data); }
+  return coded;
+}
+
+// ------------------------------------------------------------------ CRC-32
+
+let CRC32_TABLE: number[] = [];
+
+fn crc32Init(): void {
+  if (CRC32_TABLE.length > 0) { return; }
+  const t: number[] = [];
+  for (let i: number = 0; i < 256; i++) {
+    let c: number = i;
+    for (let k: number = 0; k < 8; k++) {
+      if (c % 2 === 1) {
+        c = Math.floor(c / 2) ^ 0xEDB88320;
+      } else {
+        c = Math.floor(c / 2);
+      }
+    }
+    t.push(c >>> 0);
+  }
+  CRC32_TABLE = t;
+}
+
+// CRC-32 (IEEE 802.3), the checksum gzip and zip trailers carry.
+export fn crc32Ieee(data: number[]): number {
+  crc32Init();
+  let s: number = 0xFFFFFFFF;
+  for (let i: number = 0; i < data.length; i++) {
+    s = (CRC32_TABLE[(s ^ data[i]) & 0xFF] ^ (s >>> 8)) >>> 0;
+  }
+  return (s ^ 0xFFFFFFFF) >>> 0;
+}
