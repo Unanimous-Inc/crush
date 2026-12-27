@@ -102,7 +102,8 @@ Block boundaries are content-defined: a gear rolling hash over the bytes trigger
 a cut when its low bits are zero, with a minimum of a quarter of the average and a
 maximum of four times. Two identical subtrees therefore cut at the same places and
 their blocks deduplicate; a byte inserted at the front of a file moves no boundary
-past the first data-defined cut.
+past the first data-defined cut. The tandem build currently cuts at a fixed
+256 KiB instead; content-defined cuts are still on the roadmap.
 
 ## Engine ids
 
