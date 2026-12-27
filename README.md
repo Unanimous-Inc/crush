@@ -28,6 +28,15 @@ crush t <archive.cr>             test an archive's integrity
 crush z <file> [-o out]          recompress the deflate streams in a gzip or zip (default output: <file>.crush)
 ```
 
+Flags for `crush a`:
+
+| flag | meaning |
+|---|---|
+| `-o PATH` | output path |
+| `--engine NAME` | `auto` (default: the smaller of LZ and BWT per block), `lz`, `bwt` or `store` |
+| `--block-shift N` | log2 of the average block size, clamped to 16..28 (default 19) |
+| `--no-dedup` | store repeated blocks again instead of referencing them |
+
 ## Use it as a library
 
 `src/crush.tdm` is the package entry (`loki.toon` names it), so a project
@@ -42,6 +51,8 @@ import { compress, extract, list, verify } from "crush";
 | `compress(data: number[], name: string): number[]` | a `.cr` archive holding one file called `name` |
 | `compressFiles(files: FileSpec[]): number[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
 | `compressTree(tree: TreeSpec): number[]` | one archive holding `{ files, dirs, links }` with modes and times |
+| `compressTreeOpts(tree: TreeSpec, opts: Options): number[]` | the same with `{ blockShift, engine, dedup }`; `compressFilesOpts` is the files-only form |
+| `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
 | `extract(blob: number[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
 | `list(blob: number[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
 | `dirs(blob: number[]): DirInfo[]` | `{ path, mode, mtime }` for every directory |
@@ -83,6 +94,10 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   the same archive. `crush x` recreates the directories, files, modes, times
   and symlinks, and refuses an entry whose path is absolute or has a `..`
   component. Paths are UTF-8 bytes in the index.
+* Options: `--engine auto|lz|bwt|store` picks the coder (a named engine that
+  does not shrink a block stores it), `--block-shift N` sets the average
+  block size (clamped 16..28, recorded in the header), and `--no-dedup` stores
+  repeated blocks again. The library takes the same three in `Options`.
 * Deflate recompression (`crush z`, `src/deflate.tdm`, `src/gzip.tdm`,
   `src/zip.tdm`): a gzip member's deflate body or a zip entry's deflate body
   is inflated, re-deflated smaller (hash-chain LZ77 with lazy matching and
@@ -102,10 +117,9 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   unchanged. A zip64 entry whose size or offset is past 4 GiB is written with
   zip64 extra fields but has not been exercised at that size (the rewrite
   holds the archive in memory).
-* Selective extraction (`-i`), overwrite control (`-f`), progress, worker
-  threads and a configurable block shift or engine: the tandem build is
-  single-threaded, always picks the smaller of LZ and BWT per block, and
-  always cuts at shift 19.
+* Selective extraction (`-i`), overwrite control (`-f`), progress and worker
+  threads: the tandem build is single-threaded and has no `-i`, `-f`, `-p` or
+  `-q` flags yet.
 * Hard links are stored as two ordinary files; ownership (uid/gid) is not
   stored; a symlink's own mtime is not restored on extraction.
 
@@ -170,6 +184,26 @@ Python's `gzip` and `zipfile`:
 The 65,536-entry archive has nothing to recompress; the rewrite is measured
 because its end record needs the zip64 form, and the output is a zip64
 archive Python's `zipfile` reads back with every entry.
+
+Engine, block shift and dedup options on the same 1 MiB slice and tree,
+single-threaded, 3 reps, load 8.7-19.7 (user time is the median; wall time
+moved between 4.5 s and 14.4 s with the load):
+
+| run | archive | user time |
+|---|---|---|
+| `--engine auto` (default, shift 19) | 193,561 | 6.74 s |
+| `--engine lz` | 218,382 | 3.60 s |
+| `--engine bwt` | 193,561 | 2.86 s |
+| `--engine store` | 1,048,765 | 0.59 s |
+| `--block-shift 16` (auto) | 256,671 | 6.68 s |
+| `--block-shift 21` (auto) | 173,327 | 6.96 s |
+| tree, `--no-dedup` | 580,709 | 16.56 s |
+
+Every block of the slice chose BWT, so `--engine bwt` gives the same archive
+as the chooser in 2.4x less user time; `--engine lz` is faster still but 13%
+larger. Shift 21 (average 2 MiB) is 10% smaller than the default 19 on this
+text at the same user time; shift 16 is 33% larger. The tree without dedup is
+580,709 bytes in 16.56 s user time against 235,051 bytes in 8.94 s with it.
 
 Content-defined blocks and multi-file archives, on the same 1 MiB slice and a
 tree built from it, single-threaded, 3 interleaved reps, load 17-22 (user time

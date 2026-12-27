@@ -15,7 +15,7 @@ fixed trailer. All integers are little-endian; "varint" is unsigned LEB128.
 |---|---|---|
 | 0..6 | magic | `43 52 55 53 48 01` = `CRUSH` + container version 1 |
 | 6 | flags | bit 0: blocks may reference earlier identical blocks (dedup on) |
-| 7 | log2_block | log2 of the average content-defined block size |
+| 7 | log2_block | log2 of the average content-defined block size, 16..28 (19 by default) |
 | 8..12 | header CRC | CRC-32C of bytes 0..8 |
 
 A reader rejects a header whose checksum does not match, and judges a file to be
@@ -144,7 +144,12 @@ A block is a duplicate when its CRC-32C, a second 32-bit hash (FNV-style,
 `h = (h ^ byte) * 65599 mod 2^32`) and its length all match a block already
 stored; one 32-bit checksum alone would collide once in 2^32 pairs. The
 deduplicator's table is shared by every file in the archive, so a repeated
-file or a shifted copy of one costs a reference record per block.
+file or a shifted copy of one costs a reference record per block. Dedup can
+be turned off (`--no-dedup`, or `dedup: false` in the library's `Options`):
+no reference record is then written and every block is coded and stored.
+
+The block shift is an option too (`--block-shift N`, or `blockShift` in
+`Options`), clamped to 16..28 and recorded in the header; the default is 19.
 
 ## Engine ids
 
@@ -154,10 +159,13 @@ file or a shifted copy of one costs a reference record per block.
 | 2 | LZ: hash-chain match finder, four repeat distances, adaptive binary range coder (`src/crush.tdm`) |
 | 3 | BWT: suffix sort, move-to-front, zero-run coding, four-context rANS (`src/bwt.tdm`) |
 
-With the default engine, each block is coded with both LZ and BWT and the
-smaller payload is kept; if neither is smaller than the original, the block is
-stored. The engine that wins is recorded per block, so the choice is visible
-(`crush l -v`) and a reader needs no guessing.
+With the default engine (`auto`), each block is coded with both LZ and BWT
+and the smaller payload is kept; if neither is smaller than the original, the
+block is stored. A named engine (`--engine lz`, `bwt` or `store`, or the
+`engine` field of the library's `Options`) runs only itself, and a block that
+does not shrink under it is stored. The engine that coded each block is
+recorded per block, so the choice is visible (`crush l -v`) and a reader needs
+no options to decode the archive.
 
 ## BWT payload
 
