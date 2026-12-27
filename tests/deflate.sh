@@ -22,9 +22,16 @@ with zipfile.ZipFile(buf, 'w') as z:
     z.writestr(zipfile.ZipInfo('a.txt'), text, compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
     z.writestr(zipfile.ZipInfo('b.bin'), b'stored bytes here', compress_type=zipfile.ZIP_STORED)
 open(os.path.join(t, 'in.zip'), 'wb').write(buf.getvalue())
+# 65536 stored entries: the end record needs the zip64 form
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_STORED) as z:
+    for i in range(65536):
+        z.writestr('f%d' % i, b'')
+open(os.path.join(t, 'many.zip'), 'wb').write(buf.getvalue())
 PY
 "$BIN" z "$T/in.gz" -o "$T/out.gz"
 "$BIN" z "$T/in.zip" -o "$T/out.zip"
+"$BIN" z "$T/many.zip" -o "$T/many.out.zip"
 python3 - "$T" <<'PY'
 import sys, gzip, zipfile, os
 t = sys.argv[1]
@@ -40,6 +47,12 @@ with zipfile.ZipFile(os.path.join(t, 'out.zip')) as z:
     assert z.testzip() is None
     assert z.read('a.txt') == plain
     assert z.read('b.bin') == b'stored bytes here'
+# 65536 entries: the rewritten archive is zip64 and still lists every entry
+with zipfile.ZipFile(os.path.join(t, 'many.out.zip')) as z:
+    names = z.namelist()
+    assert len(names) == 65536, len(names)
+    assert names[0] == 'f0' and names[-1] == 'f65535'
+    assert z.testzip() is None
 print('deflate cli ok: gzip', gz_in, '->', gz_out, 'zip', z_in, '->', z_out)
 PY
 printf 'plain text, not an archive\n' > "$T/plain.txt"

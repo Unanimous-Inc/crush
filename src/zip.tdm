@@ -1,7 +1,9 @@
 // zip recompression: rewrite every deflated entry smaller, keep stored
 // entries and every name, extra field, comment, time and attribute, and
 // update the local headers, the central directory and the end record so the
-// archive still unpacks to the same files.
+// archive still unpacks to the same files. Zip64 archives are read (the
+// zip64 end record and the zip64 extra fields) and written back as zip64
+// when the result needs it.
 
 import { inflate, deflate, crc32Ieee } from "./deflate.tdm";
 
@@ -38,13 +40,13 @@ fn rd32(b: number[], o: number): number {
   return b[o] + b[o + 1] * 256 + b[o + 2] * 65536 + b[o + 3] * 16777216;
 }
 
+fn rd64(b: number[], o: number): number {
+  return rd32(b, o) + rd32(b, o + 4) * 4294967296;
+}
+
 fn w16(out: number[], v: number): void {
   out.push(v % 256);
   out.push(Math.floor(v / 256) % 256);
-}
-
-fn rd64(b: number[], o: number): number {
-  return rd32(b, o) + rd32(b, o + 4) * 4294967296;
 }
 
 fn w32(out: number[], v: number): void {
@@ -76,29 +78,6 @@ fn findEocd(data: number[]): number {
 
 export fn isZip(data: number[]): boolean {
   return findEocd(data) >= 0;
-}
-
-// The extra field without any zip64 field: the sizes and offsets in the old
-// one are stale once the entry is rewritten, so a fresh one is added when the
-// new values need it. A malformed tail is copied through rather than refused.
-fn withoutZip64(extra: number[]): number[] {
-  const out: number[] = [];
-  let pos: number = 0;
-  while (pos + 4 <= extra.length) {
-    const id: number = rd16(extra, pos);
-    const sz: number = rd16(extra, pos + 2);
-    const end: number = pos + 4 + sz;
-    if (end > extra.length) {
-      for (let i: number = pos; i < extra.length; i++) { out.push(extra[i]); }
-      return out;
-    }
-    if (id !== 1) {
-      for (let i: number = pos; i < end; i++) { out.push(extra[i]); }
-    }
-    pos = end;
-  }
-  for (let i: number = pos; i < extra.length; i++) { out.push(extra[i]); }
-  return out;
 }
 
 // The zip64 extra field (header id 1) carries the real values of the fields
@@ -135,6 +114,29 @@ fn applyZip64Extra(e: ZipEnt): void {
   if (e.usize === 0xFFFFFFFF || e.csize === 0xFFFFFFFF || e.offset === 0xFFFFFFFF) {
     throw new Error("zip64 entry has no zip64 extra field");
   }
+}
+
+// The extra field without any zip64 field: the sizes and offsets in the old
+// one are stale once the entry is rewritten, so a fresh one is added when the
+// new values need it. A malformed tail is copied through rather than refused.
+fn withoutZip64(extra: number[]): number[] {
+  const out: number[] = [];
+  let pos: number = 0;
+  while (pos + 4 <= extra.length) {
+    const id: number = rd16(extra, pos);
+    const sz: number = rd16(extra, pos + 2);
+    const end: number = pos + 4 + sz;
+    if (end > extra.length) {
+      for (let i: number = pos; i < extra.length; i++) { out.push(extra[i]); }
+      return out;
+    }
+    if (id !== 1) {
+      for (let i: number = pos; i < end; i++) { out.push(extra[i]); }
+    }
+    pos = end;
+  }
+  for (let i: number = pos; i < extra.length; i++) { out.push(extra[i]); }
+  return out;
 }
 
 // Recompress every deflated entry of a zip archive. An entry is rewritten
@@ -325,18 +327,36 @@ export fn recompressZip(data: number[]): ZipResult {
     for (let k: number = 0; k < e.comment.length; k++) { out.push(e.comment[k]); }
   }
   const cdLen: number = out.length - cdStart;
+  const bigEnd: boolean = ents.length >= 0xFFFF || cdLen >= 0xFFFFFFFF || cdStart >= 0xFFFFFFFF;
+  if (bigEnd) {
+    const zoff: number = out.length;
+    w32(out, 0x06064b50);
+    w64(out, 44);
+    w16(out, 45);
+    w16(out, 45);
+    w32(out, 0);
+    w32(out, 0);
+    w64(out, ents.length);
+    w64(out, ents.length);
+    w64(out, cdLen);
+    w64(out, cdStart);
+    w32(out, 0x07064b50);
+    w32(out, 0);
+    w64(out, zoff);
+    w32(out, 1);
+  }
   w32(out, 0x06054b50);
   w16(out, 0);
   w16(out, 0);
-  w16(out, count);
-  w16(out, count);
-  w32(out, cdLen);
-  w32(out, cdStart);
+  w16(out, ents.length >= 0xFFFF ? 0xFFFF : ents.length);
+  w16(out, ents.length >= 0xFFFF ? 0xFFFF : ents.length);
+  w32(out, cdLen >= 0xFFFFFFFF ? 0xFFFFFFFF : cdLen);
+  w32(out, cdStart >= 0xFFFFFFFF ? 0xFFFFFFFF : cdStart);
   w16(out, commentLen);
   for (let k: number = 0; k < commentLen; k++) { out.push(data[eocd + 22 + k]); }
   const res: ZipResult = {
     data: out,
-    entries: count,
+    entries: ents.length,
     rewritten: rewritten,
     before: data.length,
     after: out.length,
