@@ -1,0 +1,66 @@
+// Stage timings for the BWT engine on one 256 KiB text block: where the
+// milliseconds go before and after a change to the suffix sort.
+import {
+  suffixArrayWithSentinel,
+  bwtForward,
+  mtfEncode,
+  rleEncode,
+  bwtFreqs,
+  bwtCums,
+  bwtRansEncode,
+  bwtCompress,
+  bwtDecompress,
+} from "../src/bwt.tdm";
+
+fn text(n: number): number[] {
+  const words: string[] = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "and", "then"];
+  const out: number[] = [];
+  let x: number = 2654435769;
+  while (out.length < n) {
+    x = (x * 1103515 + 12345) % 2147483648;
+    const w: string = words[Math.floor(x / 65536) % words.length];
+    for (let i: number = 0; i < w.length; i++) { out.push(w.charCodeAt(i) & 0xFF); }
+    out.push(32);
+  }
+  return out.slice(0, n);
+}
+
+fn main(): void {
+  const data: number[] = text(262144);
+  let t0: number = Date.now();
+  const sa: number[] = suffixArrayWithSentinel(data);
+  const tSort: number = Date.now() - t0;
+  t0 = Date.now();
+  const bwt: number[] = [];
+  const primary: number = bwtForward(data, bwt);
+  const tFwd: number = Date.now() - t0;
+  t0 = Date.now();
+  const mtf: number[] = mtfEncode(bwt);
+  const tMtf: number = Date.now() - t0;
+  t0 = Date.now();
+  const syms: number[] = rleEncode(mtf);
+  const tRle: number = Date.now() - t0;
+  t0 = Date.now();
+  const freq: number[] = bwtFreqs(syms);
+  const cum: number[] = bwtCums(freq);
+  const tTables: number = Date.now() - t0;
+  t0 = Date.now();
+  const coded: number[] = bwtRansEncode(syms, freq, cum);
+  const tEnc: number = Date.now() - t0;
+  t0 = Date.now();
+  const blob: number[] = bwtCompress(data);
+  const tAll: number = Date.now() - t0;
+  t0 = Date.now();
+  const back: number[] = bwtDecompress(blob, data.length);
+  const tDec: number = Date.now() - t0;
+  println("block " + String(data.length) + " bytes, sa " + String(sa.length) + " entries, primary " + String(primary));
+  println("suffix sort: " + String(tSort) + " ms");
+  println("bwt forward: " + String(tFwd) + " ms");
+  println("mtf: " + String(tMtf) + " ms");
+  println("rle: " + String(tRle) + " ms");
+  println("tables: " + String(tTables) + " ms");
+  println("rans encode: " + String(tEnc) + " ms");
+  println("compress total: " + String(tAll) + " ms (" + String(blob.length) + " bytes)");
+  println("decompress: " + String(tDec) + " ms (" + String(back.length) + " bytes)");
+}
+main();
