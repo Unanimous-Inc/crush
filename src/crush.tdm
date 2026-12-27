@@ -7,8 +7,9 @@
 // move-to-front, zero runs, four-context rANS). The smaller payload wins, and
 // a block that does not shrink is stored.
 //
-// The Rust implementation on ref/rust-reference is the oracle: the byte stream
-// for a block is the same, so `crush t` on either side reads the other's file.
+// The Rust implementation on ref/rust-reference is the oracle for the LZ byte
+// stream. The BWT stream follows the same layout with the reference's sentinel
+// and rANS state-order defects corrected; docs/FORMAT.md states the layout.
 
 import { bwtCompress, bwtDecompress } from "./bwt.tdm";
 
