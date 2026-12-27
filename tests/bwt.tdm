@@ -138,4 +138,20 @@ try {
 } catch (e) { bad = true; }
 assert(bad);
 
+// 8. The stream format is pinned against an independent Python port of the
+// same layout: piece header, 4 x 259 frequency table, then the rANS stream.
+const bananaBytes: number[] = bytesOf("banana");
+const bananaBwt: number[] = [];
+const bananaPrimary: number = bwtForward(bananaBytes, bananaBwt);
+assert(bananaPrimary === 4);
+assert(same(bananaBwt, [98, 111, 111, 99, 0, 98, 98]));
+const bananaCoded: number[] = bwtCompress(bananaBytes);
+assert(bananaCoded.length === 2089);
+assert(same(bananaCoded.slice(0, 12), [6, 0, 0, 0, 4, 0, 0, 0, 7, 0, 0, 0]));
+assert(same(bananaCoded.slice(2081), [4, 0, 0, 4, 57, 0, 2, 0]));
+const abraCoded: number[] = bwtCompress(bytesOf("abracadabra"));
+assert(abraCoded.length === 2090);
+assert(same(abraCoded.slice(0, 12), [11, 0, 0, 0, 3, 0, 0, 0, 11, 0, 0, 0]));
+assert(same(abraCoded.slice(2082), [0, 0, 36, 27, 146, 1, 73, 41]));
+
 println("bwt engine ok");
