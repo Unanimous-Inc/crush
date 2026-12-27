@@ -9,10 +9,10 @@ fn usage(): void {
   println("crush - a lossless compressor (tandem)");
   println("  crush a <path>... [-o out.cr]   archive files and directories");
   println("      [--engine auto|lz|bwt|store] [--block-shift N] [--no-dedup]");
-  println("  crush x <archive.cr> [-o dir] [-i path]...   extract");
+  println("  crush x <archive.cr> [-o dir] [-i path]... [-f]   extract");
   println("  crush l [-v] [-i path]... <archive.cr>   list (with -v: each block's engine)");
   println("  crush t <archive.cr>            test integrity");
-  println("  crush z <file> [-o out]         recompress the deflate streams in a gzip or zip");
+  println("  crush z <file> [-o out] [-f]    recompress the deflate streams in a gzip or zip");
 }
 
 fn parentOf(p: string): string {
@@ -61,6 +61,7 @@ fn main(): void {
   const filters: string[] = [];
   let outPath: string = "";
   let verbose: boolean = false;
+  let force: boolean = false;
   const opts: Options = defaultOptions();
   for (let i: number = 1; i < args.length; i++) {
     if (args[i] === "-o" && i + 1 < args.length) {
@@ -71,6 +72,8 @@ fn main(): void {
     } else if (args[i] === "-i" && i + 1 < args.length) {
       filters.push(args[i + 1]);
       i = i + 1;
+    } else if (args[i] === "-f") {
+      force = true;
     } else if (args[i] === "--engine" && i + 1 < args.length) {
       opts.engine = engineId(args[i + 1]);
       i = i + 1;
@@ -95,6 +98,9 @@ fn main(): void {
       } else {
         outPath = "out.cr";
       }
+    }
+    if (fs.exists(outPath) && !force) {
+      throw new Error("output exists: " + outPath + " (use -f to overwrite)");
     }
     const res = collect(paths);
     const out: number[] = compressTreeOpts(res.tree, opts);
@@ -155,6 +161,14 @@ fn main(): void {
     for (const f of files) {
       if (!safePath(f.path)) { throw new Error("unsafe path in archive: " + f.path); }
     }
+    if (!force) {
+      for (const f of files) {
+        const dest: string = outPath + "/" + f.path;
+        if (fs.exists(dest)) {
+          throw new Error("refusing to overwrite " + dest + " (use -f)");
+        }
+      }
+    }
     for (const d of selDirs) {
       fs.mkdir(outPath + "/" + d.path, { recursive: true });
     }
@@ -187,6 +201,9 @@ fn main(): void {
   } else if (cmd === "z") {
     if (paths.length === 0) { throw new Error("z: no archive given"); }
     if (outPath === "") { outPath = paths[0] + ".crush"; }
+    if (fs.exists(outPath) && !force) {
+      throw new Error("output exists: " + outPath + " (use -f to overwrite)");
+    }
     const src: number[] = fs.readFileBytes(paths[0]);
     if (isGzip(src)) {
       const out: number[] = recompressGzip(src);
