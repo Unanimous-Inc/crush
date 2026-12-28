@@ -284,3 +284,26 @@ Level 9 is 9.5% smaller than level 1 and 4.8% smaller than the default level 3
 at 1.5x the user time of the default; the lazy match is what most of the step
 from 3 to 4 buys, and each further level adds a few hundred bytes. Level 3
 gives the same parse the engine had before the flag existed.
+
+`crush info` on the build box, and `-p` on the same 1 MiB slice, single-threaded,
+3 reps, load 7.9-9.3 (user time is the median):
+
+```
+crush 0.2.0
+cpu        Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz
+cores      4
+memory     16.5 GB total, 3.6 GB free
+engines    store, lz, bwt (chosen per block by size)
+format     crush container v1, crc-32c per block and over the whole archive
+options    block shift 19 (average 512 KiB), LZ level 3, dedup on
+```
+
+| run | archive | user time |
+|---|---|---|
+| `crush a slice.bin -o out.cr -q` | 193,561 | 5.83 s |
+| the same with `-p` (stderr to /dev/null) | 193,561 | 5.48 s |
+
+The progress line costs nothing measurable, and the archive with `-p` is the
+same bytes as without: on a pipe it prints `crush: 12.3%  1.0 MB / 8.0 MB
+12.3 MB/s` as blocks finish (the first tick at once, then at most one every
+5 s; on a terminal the line is rewritten in place).
