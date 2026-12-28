@@ -9,6 +9,7 @@ test: build
 	sh tests/roundtrip.sh $(BIN)
 	sh tests/multi.sh $(BIN)
 	sh tests/opts.sh $(BIN)
+	sh tests/level.sh $(BIN)
 	sh tests/select.sh $(BIN)
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
 	./bin/crush-test

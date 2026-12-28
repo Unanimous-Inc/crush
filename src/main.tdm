@@ -8,7 +8,7 @@ import { isZip, recompressZip } from "./zip.tdm";
 fn usage(): void {
   println("crush - a lossless compressor (tandem)");
   println("  crush a <path>... [-o out.cr]   archive files and directories");
-  println("      [--engine auto|lz|bwt|store] [--block-shift N] [--no-dedup] [-f] [-q]");
+  println("      [--engine auto|lz|bwt|store] [--block-shift N] [--level 1..9] [--no-dedup] [-f] [-q]");
   println("  crush x <archive.cr> [-o dir] [-i path]... [-f] [-q]   extract");
   println("  crush l [-v] [-i path]... <archive.cr>   list (with -v: each block's engine)");
   println("  crush t <archive.cr>            test integrity");
@@ -84,6 +84,11 @@ fn main(): void {
       const n: f64 = Number.parseInt(args[i + 1], 10);
       if (n !== n) { throw new Error("--block-shift needs a number, got " + args[i + 1]); }
       opts.blockShift = n;
+      i = i + 1;
+    } else if (args[i] === "--level" && i + 1 < args.length) {
+      const n: f64 = Number.parseInt(args[i + 1], 10);
+      if (n !== n) { throw new Error("--level needs a number, got " + args[i + 1]); }
+      opts.level = n;
       i = i + 1;
     } else if (args[i] === "--no-dedup") {
       opts.dedup = false;

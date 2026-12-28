@@ -565,7 +565,34 @@ fn stateRep(s: f64): f64 { return s < 7 ? 8 : 11; }
 
 // -------------------------------------------------------------- LZ engine
 
-fn lzCompress(data: f64[]): f64[] {
+// The search effort for a level: the hash-chain links a position may walk
+// (depth) and the match length at which the search stops (nice). Level 3 is
+// the parse the engine has always used; levels 1 and 2 look fewer links.
+fn lzDepth(level: f64): f64 {
+  if (level <= 1) { return 8; }
+  if (level === 2) { return 16; }
+  if (level === 3) { return 32; }
+  if (level === 4) { return 48; }
+  if (level === 5) { return 64; }
+  if (level === 6) { return 96; }
+  if (level === 7) { return 128; }
+  if (level === 8) { return 192; }
+  return 256;
+}
+
+fn lzNice(level: f64): f64 {
+  if (level <= 1) { return 48; }
+  if (level === 2) { return 64; }
+  if (level === 3) { return 96; }
+  if (level === 4) { return 96; }
+  if (level === 5) { return 128; }
+  if (level === 6) { return 128; }
+  if (level === 7) { return 192; }
+  if (level === 8) { return 256; }
+  return 273;
+}
+
+fn lzCompress(data: f64[], level: f64): f64[] {
   const n: f64 = data.length;
   const HB: f64 = 1 << 17;
   const head: f64[] = fill(HB, -1);
@@ -576,6 +603,9 @@ fn lzCompress(data: f64[]): f64[] {
   let state: f64 = 0;
   let ins: f64 = 0;
   let p: f64 = 0;
+  const depth: f64 = lzDepth(level);
+  const nice: f64 = lzNice(level);
+  const lazy: boolean = level >= 4;
 
   const hashAt = (i: f64): f64 => {
     if (i + 4 > n) { return 0; }
@@ -597,32 +627,52 @@ fn lzCompress(data: f64[]): f64[] {
     return l;
   };
 
-  while (p < n) {
-    insertUpto(p);
-    const limit: f64 = Math.min(n - p, MAX_MATCH);
+  // The longest match at a position: the repeat distances first, then the
+  // hash chain down at most depth links, stopping at nice bytes.
+  const bestAt = (pos: f64, lim: f64): f64[] => {
     let blen: f64 = 0;
     let bdist: f64 = 0;
-    if (limit >= 2) {
+    if (lim >= 2) {
       for (let i: f64 = 0; i < 4; i++) {
         const d: f64 = reps[i];
-        if (d > 0 && d <= p) {
-          const l: f64 = matchLen(p, p - d, limit);
+        if (d > 0 && d <= pos) {
+          const l: f64 = matchLen(pos, pos - d, lim);
           if (l >= 2 && l > blen) { blen = l; bdist = d; }
         }
       }
     }
-    if (limit >= 3) {
-      let q: f64 = head[hashAt(p)];
+    if (lim >= 3) {
+      let q: f64 = head[hashAt(pos)];
       let steps: f64 = 0;
-      while (q >= 0 && steps < 32) {
-        if (q >= p) { break; }
-        const l: f64 = matchLen(p, q, limit);
-        if (l > blen) { blen = l; bdist = p - q; }
+      while (q >= 0 && steps < depth) {
+        if (q >= pos) { break; }
+        const l: f64 = matchLen(pos, q, lim);
+        if (l > blen) { blen = l; bdist = pos - q; }
         steps = steps + 1;
-        if (blen >= 96) { break; }
+        if (blen >= nice) { break; }
         const nx: f64 = prev[q];
         if (nx < 0 || nx >= q) { break; }
         q = nx;
+      }
+    }
+    return [blen, bdist];
+  };
+
+  while (p < n) {
+    insertUpto(p);
+    const limit: f64 = Math.min(n - p, MAX_MATCH);
+    const cur: f64[] = bestAt(p, limit);
+    let blen: f64 = cur[0];
+    let bdist: f64 = cur[1];
+    // Lazy matching, from level 4 on: when the next position has a clearly
+    // longer match, one literal here and that match code the same bytes
+    // smaller than the match found here.
+    if (lazy && blen >= 2 && blen < MAX_MATCH && p + 1 < n) {
+      insertUpto(p + 1);
+      const nxt: f64[] = bestAt(p + 1, Math.min(n - (p + 1), MAX_MATCH));
+      if (nxt[0] > blen + 1) {
+        blen = 0;
+        bdist = 0;
       }
     }
     const posState: f64 = p % POS_STATES;
@@ -734,12 +784,12 @@ fn lzDecompress(src: f64[], rawLen: f64): f64[] {
 // chooser (ENGINE_AUTO) runs both engines and keeps the smaller payload; a
 // named engine runs only itself. A block that does not shrink under the
 // chosen engine is stored, so an archive is never larger than its content.
-fn compressBlock(data: f64[], engine: f64): f64[] {
+fn compressBlock(data: f64[], engine: f64, level: f64): f64[] {
   if (engine === ENGINE_STORE || data.length < 64) {
     return [KIND_STORED].concat(data);
   }
   if (engine === ENGINE_LZ) {
-    const lz: f64[] = lzCompress(data);
+    const lz: f64[] = lzCompress(data, level);
     if (lz.length < data.length) { return [KIND_LZ].concat(lz); }
     return [KIND_STORED].concat(data);
   }
@@ -748,7 +798,7 @@ fn compressBlock(data: f64[], engine: f64): f64[] {
     if (bwt.length < data.length) { return [KIND_BWT].concat(bwt); }
     return [KIND_STORED].concat(data);
   }
-  const lz: f64[] = lzCompress(data);
+  const lz: f64[] = lzCompress(data, level);
   const bwt: f64[] = bwtCompress(data);
   if (bwt.length < lz.length) {
     if (bwt.length < data.length) { return [KIND_BWT].concat(bwt); }
@@ -784,13 +834,14 @@ export interface Options {
   blockShift: f64;
   engine: f64;
   dedup: boolean;
+  level: f64;
 }
 
 // The defaults the command line and the plain compress calls use: content-
-// defined cuts at shift 19 (average 512 KiB), the per-block chooser, and
-// repeated blocks stored once.
+// defined cuts at shift 19 (average 512 KiB), the per-block chooser, repeated
+// blocks stored once, and LZ effort level 3, the parse the engine started with.
 export fn defaultOptions(): Options {
-  const o: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: true };
+  const o: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 };
   return o;
 }
 
@@ -857,7 +908,7 @@ class Builder {
   links: LinkEnt[] = [];
   blocks: Rec[] = [];
   seen: Seen = new Seen();
-  opts: Options = { blockShift: 19, engine: 0, dedup: true };
+  opts: Options = { blockShift: 19, engine: 0, dedup: true, level: 3 };
   contentCrc: f64 = 0xFFFFFFFF;
   contentLen: f64 = 0;
 }
@@ -933,7 +984,7 @@ fn addFile(b: Builder, data: f64[], rel: string, mode: f64, secs: f64, nanos: f6
       rec.recLen = bytes.length;
       for (let i: f64 = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
     } else {
-      const coded: f64[] = compressBlock(raw, b.opts.engine);
+      const coded: f64[] = compressBlock(raw, b.opts.engine, b.opts.level);
       rec.kind = coded[0];
       const payload: f64[] = coded.slice(1);
       const bytes: f64[] = makeRecord(rec.kind, raw.length, crc, 0, payload);
@@ -1227,12 +1278,16 @@ export fn compressTreeOpts(tree: TreeSpec, opts: Options): f64[] {
   let shift: f64 = Math.floor(opts.blockShift);
   if (shift < 16) { shift = 16; }
   if (shift > 28) { shift = 28; }
+  let level: f64 = Math.floor(opts.level);
+  if (level !== level) { level = 3; }
+  if (level < 1) { level = 1; }
+  if (level > 9) { level = 9; }
   if (opts.engine !== ENGINE_AUTO && opts.engine !== ENGINE_STORE &&
       opts.engine !== ENGINE_LZ && opts.engine !== ENGINE_BWT) {
     throw new Error("unknown engine " + String(opts.engine));
   }
   const b: Builder = new Builder();
-  b.opts = { blockShift: shift, engine: opts.engine, dedup: opts.dedup };
+  b.opts = { blockShift: shift, engine: opts.engine, dedup: opts.dedup, level: level };
   for (let i: f64 = 0; i < 6; i++) { b.out.push(MAGIC[i]); }
   b.out.push(1);
   b.out.push(shift);

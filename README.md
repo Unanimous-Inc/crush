@@ -43,6 +43,7 @@ Flags:
 | `--` | the rest of the arguments are paths, even if they start with `-` |
 | `--engine NAME` | `auto` (default: the smaller of LZ and BWT per block), `lz`, `bwt` or `store` |
 | `--block-shift N` | log2 of the average block size, clamped to 16..28 (default 19) |
+| `--level N` | LZ parse effort 1..9 (default 3; 4 and up add lazy matching) |
 | `--no-dedup` | store repeated blocks again instead of referencing them |
 
 ## Use it as a library
@@ -59,8 +60,8 @@ import { compress, extract, list, verify } from "crush";
 | `compress(data: f64[], name: string): f64[]` | a `.cr` archive holding one file called `name` |
 | `compressFiles(files: FileSpec[]): f64[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
 | `compressTree(tree: TreeSpec): f64[]` | one archive holding `{ files, dirs, links }` with modes and times |
-| `compressTreeOpts(tree: TreeSpec, opts: Options): f64[]` | the same with `{ blockShift, engine, dedup }`; `compressFilesOpts` is the files-only form |
-| `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
+| `compressTreeOpts(tree: TreeSpec, opts: Options): f64[]` | the same with `{ blockShift, engine, dedup, level }`; `compressFilesOpts` is the files-only form |
+| `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
 | `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
 | `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
 | `matches(path: string, filters: string[]): boolean` | whether a path matches a filter: the same path, or a folder prefix (`dir` or `dir/` matches `dir/a` and `dir/sub/b`, not `dir2/a`); `.` or `""` matches everything |
@@ -107,8 +108,10 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   component. Paths are UTF-8 bytes in the index.
 * Options: `--engine auto|lz|bwt|store` picks the coder (a named engine that
   does not shrink a block stores it), `--block-shift N` sets the average
-  block size (clamped 16..28, recorded in the header), and `--no-dedup` stores
-  repeated blocks again. The library takes the same three in `Options`.
+  block size (clamped 16..28, recorded in the header), `--no-dedup` stores
+  repeated blocks again, and `--level N` (1..9, default 3) sets the LZ parse
+  effort: the chain depth and match length the search stops at, and from
+  level 4 a lazy match. The library takes the same four in `Options`.
 * Selective extraction and listing: `crush l -i PATH` and `crush x -i PATH`
   take a file or a folder (repeatable), decode only the matching files' blocks
   and write nothing else. `crush a`, `crush x` and `crush z` refuse to
@@ -252,3 +255,19 @@ single-threaded, 3 reps, load 1.4-2.8 (user time is the median):
 in a third of the time and the two-file folder in two thirds, and nothing else
 is written. `crush l -i tree/a.txt` lists one line in 2 ms without decoding a
 block.
+
+LZ level (`--engine lz --level N`) on the same 1 MiB slice,
+single-threaded, 3 reps, load 3.9-10.4 (user time is the median; `bench/levels.sh`
+prints the size of every level):
+
+| level | archive | user time |
+|---|---|---|
+| 1 (8 links, nice 48) | 229,663 | 2.73 s |
+| 3 (default: 32 links, nice 96) | 218,376 | 3.16 s |
+| 6 (96 links, lazy) | 209,182 | 3.48 s |
+| 9 (256 links, lazy) | 207,864 | 4.84 s |
+
+Level 9 is 9.5% smaller than level 1 and 4.8% smaller than the default level 3
+at 1.5x the user time of the default; the lazy match is what most of the step
+from 3 to 4 buys, and each further level adds a few hundred bytes. Level 3
+gives the same parse the engine had before the flag existed.
