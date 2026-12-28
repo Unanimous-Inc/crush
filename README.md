@@ -36,6 +36,30 @@ curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/insta
 curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | GITHUB_TOKEN=$GITHUB_TOKEN sh
 ```
 
+By hand, without the script: download the tarball for the machine (os `linux`
+or `macos`, arch `x86_64` or `arm64`) and `SHA256SUMS` from the release, check
+the tarball against the sums, untar it and put the `crush` inside on the PATH.
+
+```sh
+base=https://github.com/Unanimous-Inc/crush/releases/download/v0.2.0
+curl -fsSL -O "$base/crush-0.2.0-linux-x86_64.tar.gz" -O "$base/SHA256SUMS"
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf crush-0.2.0-linux-x86_64.tar.gz
+install -m 755 crush ~/.local/bin/crush
+crush --version    # crush 0.2.0
+```
+
+`CRUSH_TARBALL=/path/to/crush-0.2.0-linux-x86_64.tar.gz sh install.sh` installs
+from a tarball already on disk without downloading.
+
+`make package` (or `packaging/package.sh <binary> [outdir]`) makes that
+tarball (`crush-<VERSION>-<os>-<arch>.tar.gz`) in `dist/`, and `tests/install.sh` runs the package
+and the installer into a temporary prefix and checks the installed binary
+answers `--version`, `--help` and `info` and round-trips a file. The release is
+cut by `.github/workflows/release.yml`: pushing a `vX.Y.Z` tag whose `VERSION`
+says `X.Y.Z` builds the three binaries, checks each before packaging, and
+publishes the tarballs with `SHA256SUMS` and `install.sh`.
+
 ## Build and run
 
 A Tandem compiler built from main: this tree uses the `f64` type name and the
