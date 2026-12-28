@@ -30,6 +30,8 @@ crush x <archive.cr> [-o dir] [-i path]...   extract (with -i: only the matching
 crush l [-v] [-i path]... <archive.cr>        list what an archive holds (-v: each block's engine)
 crush t <archive.cr>             test an archive's integrity
 crush z <file> [-o out]          recompress the deflate streams in a gzip or zip (default output: <file>.crush)
+crush info                       show the machine and the engines
+crush --version                  print the version
 ```
 
 Flags:
@@ -40,11 +42,17 @@ Flags:
 | `-i PATH` | with `x` or `l`: only entries matching PATH (a file exactly, or a folder and everything under it); repeatable |
 | `-f` | overwrite an existing output archive (`a`, `z`) or existing files on extraction (`x`) |
 | `-q` | print no summary lines |
+| `-p`, `--progress` | with `a`: a progress line on stderr (rewritten on a terminal, one line every 5 s on a pipe) |
+| `-h`, `--help` | print the usage |
+| `--version` | print the version (`crush 0.2.0`) |
 | `--` | the rest of the arguments are paths, even if they start with `-` |
 | `--engine NAME` | `auto` (default: the smaller of LZ and BWT per block), `lz`, `bwt` or `store` |
 | `--block-shift N` | log2 of the average block size, clamped to 16..28 (default 19) |
 | `--level N` | LZ parse effort 1..9 (default 3; 4 and up add lazy matching) |
 | `--no-dedup` | store repeated blocks again instead of referencing them |
+
+Single-letter flags combine, as in `-pf` or `-qp`; `-o` and `-i` take the rest
+of the word (`-ofoo.cr`) or the next argument (`-o foo.cr`) as their value.
 
 ## Use it as a library
 
