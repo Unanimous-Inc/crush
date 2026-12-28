@@ -158,6 +158,17 @@ no reference record is then written and every block is coded and stored.
 The block shift is an option too (`--block-shift N`, or `blockShift` in
 `Options`), clamped to 16..28 and recorded in the header; the default is 19.
 
+The LZ parse effort is an option as well (`--level N`, or `level` in
+`Options`), clamped to 1..9 with 3 by default. It is not recorded in the
+archive: the stream is self-describing, so a reader decodes any level without
+knowing it. Levels 1-3 parse greedily over at most 8, 16 and 32 hash-chain
+links, stopping at a match of 48, 64 and 96 bytes; levels 4-9 walk at most 48,
+64, 96, 128, 192 and 256 links, stop at 96, 128, 128, 192, 256 and 273 bytes,
+and add lazy matching: when the next position has a match more than one byte
+longer, a literal is coded here and the longer match is taken there. Level 3
+is the parse the engine started with, so it is the default and gives the
+archives earlier builds produced.
+
 ## Engine ids
 
 | id | engine |
