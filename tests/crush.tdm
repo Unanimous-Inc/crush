@@ -1,5 +1,5 @@
 // The library surface, through the same import a consumer's package uses.
-import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, hardLinks, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, HardSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
+import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, hardLinks, verify, checkArchive, blocks, kindName, FileSpec, DirSpec, LinkSpec, HardSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
 
 const data: f64[] = [];
 let x: f64 = 12345;
@@ -481,5 +481,35 @@ assert(list(bareBlob)[0].gid === -1);
 assert(hardLinks(bareBlob).length === 0);
 // The index is version 2 and the hard table is sorted by path.
 assert(hardLinks(ownedBlob)[0].path < hardLinks(ownedBlob)[0].target);
+
+// checkArchive: an archive that reads clean, and one that does not, with the
+// first bad entry named.
+const chk = checkArchive(multi);
+assert(chk.ok);
+assert(chk.files === 3);
+assert(chk.blocks === 6);
+assert(chk.fault === "");
+
+const corrupt: f64[] = multi.slice();
+corrupt[40] = (corrupt[40] + 1) % 256;
+const badChk = checkArchive(corrupt);
+assert(!badChk.ok);
+assert(badChk.fault.indexOf("block 0 (") === 0);
+let namedFile: boolean = false;
+for (const fi of list(multi)) {
+  if (badChk.fault.indexOf(fi.path) >= 0) { namedFile = true; }
+}
+assert(namedFile);
+
+const cut: f64[] = multi.slice(0, multi.length - 10);
+const cutChk = checkArchive(cut);
+assert(!cutChk.ok);
+assert(cutChk.fault.indexOf("index: ") === 0);
+
+const badTrailer: f64[] = multi.slice();
+badTrailer[badTrailer.length - 1] = (badTrailer[badTrailer.length - 1] + 1) % 256;
+const trailerChk = checkArchive(badTrailer);
+assert(!trailerChk.ok);
+assert(trailerChk.fault.indexOf("trailer: ") === 0);
 
 println("crush library ok");
