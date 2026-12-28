@@ -313,3 +313,17 @@ The progress line costs nothing measurable, and the archive with `-p` is the
 same bytes as without: on a pipe it prints `crush: 12.3%  1.0 MB / 8.0 MB
 12.3 MB/s` as blocks finish (the first tick at once, then at most one every
 5 s; on a terminal the line is rewritten in place).
+
+Hard links and ownership on a tree of a 1 MiB slice `src/a.txt`, a hard link
+`src/hard.txt` to it and an ordinary copy `src/copy.txt`, single-threaded,
+load 5-9:
+
+| run | archive | user time |
+|---|---|---|
+| `crush a src -o tree.cr` (a.txt, hard.txt, copy.txt) | 193,725 | 7.71 s |
+| `crush x tree.cr -o out` | 2,098,152 bytes written | 0.39 s |
+
+The hard link is a 20-byte record (`hard  src/hard.txt -> src/a.txt`) and the
+copy is a block reference, so the 3.1 MB tree is 193,725 bytes. Extraction
+writes two files and links them: both come back with link count 2 on one
+inode, and the owner recorded in the index is restored to each entry.
