@@ -313,6 +313,55 @@ try {
 } catch (e) { badEngine = true; }
 assert(badEngine);
 
+// The LZ level scales the search effort: every level 1..9 round-trips the
+// same bytes, level 3 is the default parse, higher levels are never larger on
+// the prose, and out-of-range levels clamp to 1 and 9.
+let lvl1Len: f64 = 0;
+let lvl3Len: f64 = 0;
+let lvl9Len: f64 = 0;
+for (let lv: f64 = 1; lv <= 9; lv++) {
+  const lo: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: lv };
+  const lb: f64[] = compressTreeOpts(proseTree, lo);
+  assert(verify(lb));
+  const lout = extract(lb);
+  assert(lout.length === 1);
+  assert(lout[0].data.length === prose.length);
+  for (let i: f64 = 0; i < prose.length; i++) {
+    if (lout[0].data[i] !== prose[i]) { throw new Error("level " + String(lv) + " differs at " + String(i)); }
+  }
+  if (lv === 1) { lvl1Len = lb.length; }
+  if (lv === 3) { lvl3Len = lb.length; }
+  if (lv === 9) { lvl9Len = lb.length; }
+}
+assert(lvl9Len <= lvl3Len);
+assert(lvl3Len <= lvl1Len);
+
+const lvl3a: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 };
+const lvlDflt: Options = defaultOptions();
+const a3: f64[] = compressTreeOpts(proseTree, lvl3a);
+const aD: f64[] = compressTreeOpts(proseTree, lvlDflt);
+assert(a3.length === aD.length);
+for (let i: f64 = 0; i < a3.length; i++) {
+  if (a3[i] !== aD[i]) { throw new Error("level 3 differs from the default at " + String(i)); }
+}
+
+const lvl0: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 0 };
+const lvl1: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 1 };
+const b0: f64[] = compressTreeOpts(proseTree, lvl0);
+const b1: f64[] = compressTreeOpts(proseTree, lvl1);
+assert(b0.length === b1.length);
+for (let i: f64 = 0; i < b0.length; i++) {
+  if (b0[i] !== b1[i]) { throw new Error("level 0 differs from level 1 at " + String(i)); }
+}
+const lvl40: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 40 };
+const lvl9: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 9 };
+const b40: f64[] = compressTreeOpts(proseTree, lvl40);
+const b9: f64[] = compressTreeOpts(proseTree, lvl9);
+assert(b40.length === b9.length);
+for (let i: f64 = 0; i < b40.length; i++) {
+  if (b40[i] !== b9[i]) { throw new Error("level 40 differs from level 9 at " + String(i)); }
+}
+
 // compressFilesOpts is the files-only form with options.
 const filesLz: f64[] = compressFilesOpts([f2, f1], lzOpts);
 assert(list(filesLz).length === 2);
