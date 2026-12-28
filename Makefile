@@ -14,6 +14,7 @@ test: build
 	sh tests/meta.sh $(BIN)
 	sh tests/stream.sh $(BIN)
 	sh tests/cli.sh $(BIN)
+	sh tests/install.sh $(BIN)
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
 	./bin/crush-test
 	sh tests/rans.sh
