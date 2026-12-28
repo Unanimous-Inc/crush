@@ -901,6 +901,11 @@ class Seen {
   id: f64[] = [];
 }
 
+// A progress callback receives the content bytes coded so far and the total
+// the archive will hold. The default does nothing.
+fn noTick(done: f64, total: f64): void {
+}
+
 class Builder {
   out: f64[] = [];
   files: FileEnt[] = [];
@@ -911,6 +916,8 @@ class Builder {
   opts: Options = { blockShift: 19, engine: 0, dedup: true, level: 3 };
   contentCrc: f64 = 0xFFFFFFFF;
   contentLen: f64 = 0;
+  total: f64 = 0;
+  tick: (done: f64, total: f64) => void = noTick;
 }
 
 fn findDup(s: Seen, crc: f64, hash: f64, len: f64): f64 {
@@ -1000,6 +1007,7 @@ fn addFile(b: Builder, data: f64[], rel: string, mode: f64, secs: f64, nanos: f6
     b.blocks.push(rec);
     fe.blocks.push(id);
     start = end;
+    b.tick(b.contentLen, b.total);
   }
   b.files.push(fe);
 }
@@ -1274,6 +1282,13 @@ export fn compressTree(tree: TreeSpec): f64[] {
 // records record the engine that coded each block, so a reader needs no
 // options to decode the archive.
 export fn compressTreeOpts(tree: TreeSpec, opts: Options): f64[] {
+  return compressTreeProgress(tree, opts, noTick);
+}
+
+// The same with a progress callback: tick is called after every block with
+// the content bytes coded so far and the total the files hold. The archive is
+// byte-identical to compressTreeOpts' for the same tree and options.
+export fn compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, total: f64) => void): f64[] {
   crcInit();
   let shift: f64 = Math.floor(opts.blockShift);
   if (shift < 16) { shift = 16; }
@@ -1288,6 +1303,8 @@ export fn compressTreeOpts(tree: TreeSpec, opts: Options): f64[] {
   }
   const b: Builder = new Builder();
   b.opts = { blockShift: shift, engine: opts.engine, dedup: opts.dedup, level: level };
+  b.tick = tick;
+  for (const tf of tree.files) { b.total = b.total + tf.data.length; }
   for (let i: f64 = 0; i < 6; i++) { b.out.push(MAGIC[i]); }
   b.out.push(1);
   b.out.push(shift);

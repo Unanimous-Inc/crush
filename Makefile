@@ -11,6 +11,7 @@ test: build
 	sh tests/opts.sh $(BIN)
 	sh tests/level.sh $(BIN)
 	sh tests/select.sh $(BIN)
+	sh tests/cli.sh $(BIN)
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
 	./bin/crush-test
 	sh tests/rans.sh

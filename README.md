@@ -30,6 +30,8 @@ crush x <archive.cr> [-o dir] [-i path]...   extract (with -i: only the matching
 crush l [-v] [-i path]... <archive.cr>        list what an archive holds (-v: each block's engine)
 crush t <archive.cr>             test an archive's integrity
 crush z <file> [-o out]          recompress the deflate streams in a gzip or zip (default output: <file>.crush)
+crush info                       show the machine and the engines
+crush --version                  print the version
 ```
 
 Flags:
@@ -40,11 +42,17 @@ Flags:
 | `-i PATH` | with `x` or `l`: only entries matching PATH (a file exactly, or a folder and everything under it); repeatable |
 | `-f` | overwrite an existing output archive (`a`, `z`) or existing files on extraction (`x`) |
 | `-q` | print no summary lines |
+| `-p`, `--progress` | with `a`: a progress line on stderr (rewritten on a terminal, one line every 5 s on a pipe) |
+| `-h`, `--help` | print the usage |
+| `--version` | print the version (`crush 0.2.0`) |
 | `--` | the rest of the arguments are paths, even if they start with `-` |
 | `--engine NAME` | `auto` (default: the smaller of LZ and BWT per block), `lz`, `bwt` or `store` |
 | `--block-shift N` | log2 of the average block size, clamped to 16..28 (default 19) |
 | `--level N` | LZ parse effort 1..9 (default 3; 4 and up add lazy matching) |
 | `--no-dedup` | store repeated blocks again instead of referencing them |
+
+Single-letter flags combine, as in `-pf` or `-qp`; `-o` and `-i` take the rest
+of the word (`-ofoo.cr`) or the next argument (`-o foo.cr`) as their value.
 
 ## Use it as a library
 
@@ -61,6 +69,7 @@ import { compress, extract, list, verify } from "crush";
 | `compressFiles(files: FileSpec[]): f64[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
 | `compressTree(tree: TreeSpec): f64[]` | one archive holding `{ files, dirs, links }` with modes and times |
 | `compressTreeOpts(tree: TreeSpec, opts: Options): f64[]` | the same with `{ blockShift, engine, dedup, level }`; `compressFilesOpts` is the files-only form |
+| `compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, total: f64) => void): f64[]` | the same, calling `tick(codedBytes, totalBytes)` after every block; the archive is byte-identical |
 | `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
 | `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
 | `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
@@ -112,6 +121,10 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   repeated blocks again, and `--level N` (1..9, default 3) sets the LZ parse
   effort: the chain depth and match length the search stops at, and from
   level 4 a lazy match. The library takes the same four in `Options`.
+* The command line reports on itself: `crush --version` prints the version,
+  `crush info` the cpu, memory, engines and format, `--help` the usage; short
+  flags combine (`-pf`), `-o` and `-i` take attached values (`-ofoo.cr`), and
+  `-p` prints a progress line on stderr while `crush a` codes a block.
 * Selective extraction and listing: `crush l -i PATH` and `crush x -i PATH`
   take a file or a folder (repeatable), decode only the matching files' blocks
   and write nothing else. `crush a`, `crush x` and `crush z` refuse to
@@ -136,8 +149,8 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   unchanged. A zip64 entry whose size or offset is past 4 GiB is written with
   zip64 extra fields but has not been exercised at that size (the rewrite
   holds the archive in memory).
-* Progress (`-p`) and worker threads: the tandem build is single-threaded and
-  has no `-p` flag yet.
+* Worker threads: the tandem build is single-threaded and has no `-j`, so a
+  block never codes in parallel (`-p` shows how far a single thread has got).
 * Hard links are stored as two ordinary files; ownership (uid/gid) is not
   stored; a symlink's own mtime is not restored on extraction.
 
@@ -271,3 +284,26 @@ Level 9 is 9.5% smaller than level 1 and 4.8% smaller than the default level 3
 at 1.5x the user time of the default; the lazy match is what most of the step
 from 3 to 4 buys, and each further level adds a few hundred bytes. Level 3
 gives the same parse the engine had before the flag existed.
+
+`crush info` on the build box, and `-p` on the same 1 MiB slice, single-threaded,
+3 reps, load 7.9-9.3 (user time is the median):
+
+```
+crush 0.2.0
+cpu        Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz
+cores      4
+memory     16.5 GB total, 3.6 GB free
+engines    store, lz, bwt (chosen per block by size)
+format     crush container v1, crc-32c per block and over the whole archive
+options    block shift 19 (average 512 KiB), LZ level 3, dedup on
+```
+
+| run | archive | user time |
+|---|---|---|
+| `crush a slice.bin -o out.cr -q` | 193,555 | 5.83 s |
+| the same with `-p` (stderr to /dev/null) | 193,555 | 5.48 s |
+
+The progress line costs nothing measurable, and the archive with `-p` is the
+same bytes as without: on a pipe it prints `crush: 12.3%  1.0 MB / 8.0 MB
+12.3 MB/s` as blocks finish (the first tick at once, then at most one every
+5 s; on a terminal the line is rewritten in place).

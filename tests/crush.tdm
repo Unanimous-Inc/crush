@@ -1,5 +1,5 @@
 // The library surface, through the same import a consumer's package uses.
-import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
+import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
 
 const data: f64[] = [];
 let x: f64 = 12345;
@@ -361,6 +361,41 @@ assert(b40.length === b9.length);
 for (let i: f64 = 0; i < b40.length; i++) {
   if (b40[i] !== b9[i]) { throw new Error("level 40 differs from level 9 at " + String(i)); }
 }
+
+// The progress callback: tick gets the content bytes coded so far and the
+// total the files hold, monotone, ending at the total, and the archive is
+// byte-identical to the plain call's.
+let pticks: f64 = 0;
+let plastDone: f64 = -1;
+let plastTotal: f64 = -1;
+let pmono: boolean = true;
+const pOpts: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 3 };
+const pBlob: f64[] = compressTreeProgress(proseTree, pOpts, (done: f64, tot: f64): void => {
+  pticks = pticks + 1;
+  if (done < plastDone) { pmono = false; }
+  plastDone = done;
+  plastTotal = tot;
+});
+assert(pticks >= 1);
+assert(pmono);
+assert(plastDone === prose.length);
+assert(plastTotal === prose.length);
+const lzPlain: f64[] = compressTreeOpts(proseTree, pOpts);
+assert(pBlob.length === lzPlain.length);
+for (let i: f64 = 0; i < pBlob.length; i++) {
+  if (pBlob[i] !== lzPlain[i]) { throw new Error("progress archive differs at " + String(i)); }
+}
+
+// The total is the sum of every file's bytes, and the last tick has all of it.
+let mtDone: f64 = 0;
+let mtTotal: f64 = 0;
+const mtBlob: f64[] = compressTreeProgress(tree, pOpts, (done: f64, tot: f64): void => {
+  mtDone = done;
+  mtTotal = tot;
+});
+assert(mtDone === mtTotal);
+assert(mtTotal === big.length * 2 + shifted.length);
+assert(verify(mtBlob));
 
 // compressFilesOpts is the files-only form with options.
 const filesLz: f64[] = compressFilesOpts([f2, f1], lzOpts);
