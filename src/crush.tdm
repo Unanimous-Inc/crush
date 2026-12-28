@@ -856,10 +856,14 @@ class Rec {
   target: f64 = 0;
 }
 
+// Ownership is an index field from version 2 on; -1 means the archive does
+// not say (an index version 1 archive has none).
 class FileEnt {
   path: string = "";
   size: f64 = 0;
   mode: f64 = 0;
+  uid: f64 = -1;
+  gid: f64 = -1;
   secs: f64 = 0;
   nanos: f64 = 0;
   blocks: f64[] = [];
@@ -868,6 +872,8 @@ class FileEnt {
 class DirEnt {
   path: string = "";
   mode: f64 = 0;
+  uid: f64 = -1;
+  gid: f64 = -1;
   secs: f64 = 0;
   nanos: f64 = 0;
 }
@@ -875,14 +881,24 @@ class DirEnt {
 class LinkEnt {
   path: string = "";
   target: string = "";
+  uid: f64 = -1;
+  gid: f64 = -1;
   secs: f64 = 0;
   nanos: f64 = 0;
+}
+
+// A second name for a file stored under its first name: the extraction makes
+// a hard link to the target instead of storing the bytes again.
+class HardEnt {
+  path: string = "";
+  target: string = "";
 }
 
 class Archive {
   files: FileEnt[] = [];
   dirs: DirEnt[] = [];
   links: LinkEnt[] = [];
+  hards: HardEnt[] = [];
   blocks: Rec[] = [];
   contentLen: f64 = 0;
   contentCrc: f64 = 0;
@@ -911,6 +927,7 @@ class Builder {
   files: FileEnt[] = [];
   dirs: DirEnt[] = [];
   links: LinkEnt[] = [];
+  hards: HardEnt[] = [];
   blocks: Rec[] = [];
   seen: Seen = new Seen();
   opts: Options = { blockShift: 19, engine: 0, dedup: true, level: 3 };
@@ -961,11 +978,13 @@ fn recordPayload(buf: f64[], at: f64, len: f64): f64[] {
   return out;
 }
 
-fn addFile(b: Builder, data: f64[], rel: string, mode: f64, secs: f64, nanos: f64): void {
+fn addFile(b: Builder, data: f64[], rel: string, mode: f64, secs: f64, nanos: f64, uid: f64, gid: f64): void {
   const fe: FileEnt = new FileEnt();
   fe.path = rel;
   fe.size = data.length;
   fe.mode = mode;
+  fe.uid = uid;
+  fe.gid = gid;
   fe.secs = secs;
   fe.nanos = nanos;
   const sp: Splitter = splitter(b.opts.blockShift);
@@ -1024,12 +1043,14 @@ fn unzigzag(u: f64): f64 {
   return -(u + 1) / 2;
 }
 
-fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[]): f64[] {
-  const out: f64[] = [1];
+fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[], hards: HardEnt[]): f64[] {
+  const out: f64[] = [2];
   putVarint(out, files.length);
   for (const f of files) {
     putStr(out, f.path);
     putVarint(out, f.mode);
+    putVarint(out, f.uid + 1);
+    putVarint(out, f.gid + 1);
     putVarint(out, zigzag(f.secs));
     putVarint(out, f.nanos);
     putVarint(out, f.size);
@@ -1054,6 +1075,8 @@ fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[])
   for (const d of dirs) {
     putStr(out, d.path);
     putVarint(out, d.mode);
+    putVarint(out, d.uid + 1);
+    putVarint(out, d.gid + 1);
     putVarint(out, zigzag(d.secs));
     putVarint(out, d.nanos);
   }
@@ -1061,8 +1084,15 @@ fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[])
   for (const l of links) {
     putStr(out, l.path);
     putStr(out, l.target);
+    putVarint(out, l.uid + 1);
+    putVarint(out, l.gid + 1);
     putVarint(out, zigzag(l.secs));
     putVarint(out, l.nanos);
+  }
+  putVarint(out, hards.length);
+  for (const h of hards) {
+    putStr(out, h.path);
+    putStr(out, h.target);
   }
   return out;
 }
@@ -1111,12 +1141,17 @@ fn readArchive(buf: f64[]): Archive {
   if (crc32c(idx) !== indexCrc) { throw new Error("index checksum does not match"); }
   const c: Cursor = new Cursor(idx);
   const version: f64 = c.u8();
-  if (version !== 1) { throw new Error("unsupported index version"); }
+  if (version !== 1 && version !== 2) { throw new Error("unsupported index version"); }
+  const v2: boolean = version === 2;
   const nf: f64 = c.varint();
   for (let i: f64 = 0; i < nf; i++) {
     const fe: FileEnt = new FileEnt();
     fe.path = readStr(c);
     fe.mode = c.varint();
+    if (v2) {
+      fe.uid = c.varint() - 1;
+      fe.gid = c.varint() - 1;
+    }
     fe.secs = unzigzag(c.varint());
     fe.nanos = c.varint();
     fe.size = c.varint();
@@ -1147,6 +1182,10 @@ fn readArchive(buf: f64[]): Archive {
     const de: DirEnt = new DirEnt();
     de.path = readStr(c);
     de.mode = c.varint();
+    if (v2) {
+      de.uid = c.varint() - 1;
+      de.gid = c.varint() - 1;
+    }
     de.secs = unzigzag(c.varint());
     de.nanos = c.varint();
     a.dirs.push(de);
@@ -1156,9 +1195,22 @@ fn readArchive(buf: f64[]): Archive {
     const le: LinkEnt = new LinkEnt();
     le.path = readStr(c);
     le.target = readStr(c);
+    if (v2) {
+      le.uid = c.varint() - 1;
+      le.gid = c.varint() - 1;
+    }
     le.secs = unzigzag(c.varint());
     le.nanos = c.varint();
     a.links.push(le);
+  }
+  if (v2) {
+    const nh: f64 = c.varint();
+    for (let i: f64 = 0; i < nh; i++) {
+      const he: HardEnt = new HardEnt();
+      he.path = readStr(c);
+      he.target = readStr(c);
+      a.hards.push(he);
+    }
   }
   return a;
 }
@@ -1188,6 +1240,8 @@ export interface Entry {
   data: f64[];
   mode: f64;
   mtime: f64;
+  uid: f64;
+  gid: f64;
 }
 
 export interface FileInfo {
@@ -1195,18 +1249,30 @@ export interface FileInfo {
   size: f64;
   mode: f64;
   mtime: f64;
+  uid: f64;
+  gid: f64;
 }
 
 export interface DirInfo {
   path: string;
   mode: f64;
   mtime: f64;
+  uid: f64;
+  gid: f64;
 }
 
 export interface LinkInfo {
   path: string;
   target: string;
   mtime: f64;
+  uid: f64;
+  gid: f64;
+}
+
+// A second name for a file the archive stores under another path.
+export interface HardInfo {
+  path: string;
+  target: string;
 }
 
 export interface FileSpec {
@@ -1214,24 +1280,36 @@ export interface FileSpec {
   data: f64[];
   mode: f64;
   mtime: f64;
+  uid?: f64;
+  gid?: f64;
 }
 
 export interface DirSpec {
   path: string;
   mode: f64;
   mtime: f64;
+  uid?: f64;
+  gid?: f64;
 }
 
 export interface LinkSpec {
   path: string;
   target: string;
   mtime: f64;
+  uid?: f64;
+  gid?: f64;
+}
+
+export interface HardSpec {
+  path: string;
+  target: string;
 }
 
 export interface TreeSpec {
   files: FileSpec[];
   dirs: DirSpec[];
   links: LinkSpec[];
+  hard?: HardSpec[];
 }
 
 // The extension a file sorts by: the part after the last dot of its name,
@@ -1264,6 +1342,10 @@ fn cmpDirSpec(a: DirSpec, b: DirSpec): f64 {
 }
 
 fn cmpLinkSpec(a: LinkSpec, b: LinkSpec): f64 {
+  return cmpPath(a.path, b.path);
+}
+
+fn cmpHardSpec(a: HardSpec, b: HardSpec): f64 {
   return cmpPath(a.path, b.path);
 }
 
@@ -1314,7 +1396,9 @@ export fn compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, 
   for (const f of files) {
     const secs: f64 = Math.floor(f.mtime);
     const nanos: f64 = Math.round((f.mtime - secs) * 1000000000);
-    addFile(b, f.data, f.path, f.mode, secs, nanos);
+    const uid: f64 = f.uid === undefined ? -1 : f.uid;
+    const gid: f64 = f.gid === undefined ? -1 : f.gid;
+    addFile(b, f.data, f.path, f.mode, secs, nanos, uid, gid);
   }
   const dirsIn: DirSpec[] = tree.dirs.slice();
   dirsIn.sort(cmpDirSpec);
@@ -1322,6 +1406,8 @@ export fn compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, 
     const de: DirEnt = new DirEnt();
     de.path = d.path;
     de.mode = d.mode;
+    de.uid = d.uid === undefined ? -1 : d.uid;
+    de.gid = d.gid === undefined ? -1 : d.gid;
     de.secs = Math.floor(d.mtime);
     de.nanos = Math.round((d.mtime - de.secs) * 1000000000);
     b.dirs.push(de);
@@ -1332,11 +1418,23 @@ export fn compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, 
     const le: LinkEnt = new LinkEnt();
     le.path = l.path;
     le.target = l.target;
+    le.uid = l.uid === undefined ? -1 : l.uid;
+    le.gid = l.gid === undefined ? -1 : l.gid;
     le.secs = Math.floor(l.mtime);
     le.nanos = Math.round((l.mtime - le.secs) * 1000000000);
     b.links.push(le);
   }
-  const index: f64[] = buildIndex(b.files, b.blocks, b.dirs, b.links);
+  if (tree.hard !== undefined) {
+    const hardsIn: HardSpec[] = tree.hard.slice();
+    hardsIn.sort(cmpHardSpec);
+    for (const h of hardsIn) {
+      const he: HardEnt = new HardEnt();
+      he.path = h.path;
+      he.target = h.target;
+      b.hards.push(he);
+    }
+  }
+  const index: f64[] = buildIndex(b.files, b.blocks, b.dirs, b.links, b.hards);
   const indexOff: f64 = b.out.length;
   for (let i: f64 = 0; i < index.length; i++) { b.out.push(index[i]); }
   for (let i: f64 = 0; i < 4; i++) { b.out.push(TRAILER_MAGIC[i]); }
@@ -1385,7 +1483,7 @@ export fn extract(blob: f64[]): Entry[] {
   const out: Entry[] = [];
   for (const f of a.files) {
     const data: f64[] = decodeFile(blob, a, f);
-    const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
+    const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000, uid: f.uid, gid: f.gid };
     out.push(e);
   }
   return out;
@@ -1417,7 +1515,7 @@ export fn extractSelected(blob: f64[], filters: string[]): Entry[] {
   for (const f of a.files) {
     if (!matches(f.path, filters)) { continue; }
     const data: f64[] = decodeFile(blob, a, f);
-    const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
+    const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000, uid: f.uid, gid: f.gid };
     out.push(e);
   }
   return out;
@@ -1430,7 +1528,7 @@ export fn list(blob: f64[]): FileInfo[] {
   const a: Archive = readArchive(blob);
   const out: FileInfo[] = [];
   for (const f of a.files) {
-    const e: FileInfo = { path: f.path, size: f.size, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
+    const e: FileInfo = { path: f.path, size: f.size, mode: f.mode, mtime: f.secs + f.nanos / 1000000000, uid: f.uid, gid: f.gid };
     out.push(e);
   }
   return out;
@@ -1443,7 +1541,7 @@ export fn listSelected(blob: f64[], filters: string[]): FileInfo[] {
   const out: FileInfo[] = [];
   for (const f of a.files) {
     if (!matches(f.path, filters)) { continue; }
-    const e: FileInfo = { path: f.path, size: f.size, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
+    const e: FileInfo = { path: f.path, size: f.size, mode: f.mode, mtime: f.secs + f.nanos / 1000000000, uid: f.uid, gid: f.gid };
     out.push(e);
   }
   return out;
@@ -1455,7 +1553,7 @@ export fn dirs(blob: f64[]): DirInfo[] {
   const a: Archive = readArchive(blob);
   const out: DirInfo[] = [];
   for (const d of a.dirs) {
-    const e: DirInfo = { path: d.path, mode: d.mode, mtime: d.secs + d.nanos / 1000000000 };
+    const e: DirInfo = { path: d.path, mode: d.mode, mtime: d.secs + d.nanos / 1000000000, uid: d.uid, gid: d.gid };
     out.push(e);
   }
   return out;
@@ -1467,7 +1565,20 @@ export fn links(blob: f64[]): LinkInfo[] {
   const a: Archive = readArchive(blob);
   const out: LinkInfo[] = [];
   for (const l of a.links) {
-    const e: LinkInfo = { path: l.path, target: l.target, mtime: l.secs + l.nanos / 1000000000 };
+    const e: LinkInfo = { path: l.path, target: l.target, mtime: l.secs + l.nanos / 1000000000, uid: l.uid, gid: l.gid };
+    out.push(e);
+  }
+  return out;
+}
+
+// The hard links in the archive: each is a second name for the file stored
+// under target, made with link(2) on extraction rather than stored again.
+export fn hardLinks(blob: f64[]): HardInfo[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: HardInfo[] = [];
+  for (const h of a.hards) {
+    const e: HardInfo = { path: h.path, target: h.target };
     out.push(e);
   }
   return out;

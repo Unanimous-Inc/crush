@@ -71,19 +71,22 @@ import { compress, extract, list, verify } from "crush";
 | `compressTreeOpts(tree: TreeSpec, opts: Options): f64[]` | the same with `{ blockShift, engine, dedup, level }`; `compressFilesOpts` is the files-only form |
 | `compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, total: f64) => void): f64[]` | the same, calling `tick(codedBytes, totalBytes)` after every block; the archive is byte-identical |
 | `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
-| `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
-| `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
+| `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime, uid, gid }` for every file, checksums and sizes verified |
+| `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime, uid, gid }` for every file, without decoding a block |
 | `matches(path: string, filters: string[]): boolean` | whether a path matches a filter: the same path, or a folder prefix (`dir` or `dir/` matches `dir/a` and `dir/sub/b`, not `dir2/a`); `.` or `""` matches everything |
 | `listSelected(blob: f64[], filters: string[]): FileInfo[]` | the files matching the filters, without decoding a block |
 | `extractSelected(blob: f64[], filters: string[]): Entry[]` | the files matching the filters, decoding only their blocks |
-| `dirs(blob: f64[]): DirInfo[]` | `{ path, mode, mtime }` for every directory |
-| `links(blob: f64[]): LinkInfo[]` | `{ path, target, mtime }` for every symlink |
+| `dirs(blob: f64[]): DirInfo[]` | `{ path, mode, mtime, uid, gid }` for every directory |
+| `links(blob: f64[]): LinkInfo[]` | `{ path, target, mtime, uid, gid }` for every symlink |
+| `hardLinks(blob: f64[]): HardInfo[]` | `{ path, target }` for every hard link: a second name for the file stored under `target` |
 | `verify(blob: f64[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
 | `blocks(blob: f64[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
 | `kindName(kind: f64): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
 
 `mtime` is a double in seconds since the Unix epoch; `mode` is the permission
-bits (`st_mode & 0o7777`). `src/walk.tdm` is the directory walker the command
+bits (`st_mode & 0o7777`); `uid` and `gid` are -1 when the archive does not
+record them. A `FileSpec`, `DirSpec` or `LinkSpec` may carry `uid` and `gid`
+to store an owner, and `TreeSpec.hard` lists `{ path, target }` hard links. `src/walk.tdm` is the directory walker the command
 line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
 `TreeSpec` plus a count of skipped entries.
 
@@ -110,7 +113,9 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   match a block already stored; the table is shared by every file in the
   archive.
 * Multi-file archives: `crush a <path>...` walks files, directories and
-  symlinks (never following a link), stores paths, modes and mtimes, and
+  symlinks (never following a link), stores paths, modes, times and owners,
+  keeps a second name for one inode as a hard link (the bytes are stored
+  once), and
   sorts the index by (extension, path) so two runs over the same tree give
   the same archive. `crush x` recreates the directories, files, modes, times
   and symlinks, and refuses an entry whose path is absolute or has a `..`
@@ -151,8 +156,9 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   holds the archive in memory).
 * Worker threads: the tandem build is single-threaded and has no `-j`, so a
   block never codes in parallel (`-p` shows how far a single thread has got).
-* Hard links are stored as two ordinary files; ownership (uid/gid) is not
-  stored; a symlink's own mtime is not restored on extraction.
+* Hard links are records in the index and come back as links; ownership
+  (uid/gid) is stored for every entry and restored when the process may set
+  it. A symlink's own mtime is not restored on extraction.
 
 ## Measured
 
@@ -307,3 +313,17 @@ The progress line costs nothing measurable, and the archive with `-p` is the
 same bytes as without: on a pipe it prints `crush: 12.3%  1.0 MB / 8.0 MB
 12.3 MB/s` as blocks finish (the first tick at once, then at most one every
 5 s; on a terminal the line is rewritten in place).
+
+Hard links and ownership on a tree of a 1 MiB slice `src/a.txt`, a hard link
+`src/hard.txt` to it and an ordinary copy `src/copy.txt`, single-threaded,
+load 5-9:
+
+| run | archive | user time |
+|---|---|---|
+| `crush a src -o tree.cr` (a.txt, hard.txt, copy.txt) | 193,725 | 7.71 s |
+| `crush x tree.cr -o out` | 2,098,152 bytes written | 0.39 s |
+
+The hard link is a 20-byte record (`hard  src/hard.txt -> src/a.txt`) and the
+copy is a block reference, so the 3.1 MB tree is 193,725 bytes. Extraction
+writes two files and links them: both come back with link count 2 on one
+inode, and the owner recorded in the index is restored to each entry.

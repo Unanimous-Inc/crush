@@ -1,6 +1,6 @@
 // crush - the command line over the library in crush.tdm.
 
-import { compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, verify, blocks, kindName, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT, Options, DirInfo, LinkInfo } from "./crush.tdm";
+import { compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, hardLinks, verify, blocks, kindName, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT, Options, DirInfo, LinkInfo, HardInfo } from "./crush.tdm";
 import { collect } from "./walk.tdm";
 import { isGzip, recompressGzip } from "./gzip.tdm";
 import { isZip, recompressZip } from "./zip.tdm";
@@ -63,6 +63,21 @@ fn depthOf(p: string): f64 {
     if (p.charAt(i) === "/") { n = n + 1; }
   }
   return n;
+}
+
+// Hand ownership back when the archive records it. A process that may not
+// give a file away gets an error from chown, which is not a failure to
+// extract: the file keeps the extractor's ownership, as tar does.
+fn restoreOwner(path: string, uid: f64, gid: f64, symlink: boolean): void {
+  if (uid < 0 && gid < 0) { return; }
+  try {
+    if (symlink) {
+      fs.lchown(path, uid, gid);
+    } else {
+      fs.chown(path, uid, gid);
+    }
+  } catch (e) {
+  }
 }
 
 // An entry path is safe to write under the output directory when it is
@@ -241,6 +256,10 @@ fn main(): void {
       if (filters.length > 0 && !matches(l.path, filters)) { continue; }
       println("link  " + l.path + " -> " + l.target);
     }
+    for (const h of hardLinks(blob)) {
+      if (filters.length > 0 && !matches(h.path, filters) && !matches(h.target, filters)) { continue; }
+      println("hard  " + h.path + " -> " + h.target);
+    }
     if (verbose) {
       const bs = blocks(blob);
       for (let i: f64 = 0; i < bs.length; i++) {
@@ -257,7 +276,16 @@ fn main(): void {
     if (outPath === "") { outPath = "."; }
     const ds = dirs(blob);
     const ls = links(blob);
-    const files = filters.length > 0 ? extractSelected(blob, filters) : extract(blob);
+    const hs = hardLinks(blob);
+    const selHards: HardInfo[] = [];
+    for (const h of hs) {
+      if (filters.length === 0 || matches(h.path, filters)) { selHards.push(h); }
+    }
+    // A hard link needs the file it points at, so a filter that names only
+    // the link also pulls in its target.
+    const extFilters: string[] = filters.slice();
+    for (const h of selHards) { extFilters.push(h.target); }
+    const files = filters.length > 0 ? extractSelected(blob, extFilters) : extract(blob);
     const selDirs: DirInfo[] = [];
     for (const d of ds) {
       if (filters.length === 0 || matches(d.path, filters)) { selDirs.push(d); }
@@ -271,6 +299,9 @@ fn main(): void {
     }
     for (const l of selLinks) {
       if (!safePath(l.path)) { throw new Error("unsafe path in archive: " + l.path); }
+    }
+    for (const h of selHards) {
+      if (!safePath(h.path) || !safePath(h.target)) { throw new Error("unsafe path in archive: " + h.path); }
     }
     for (const f of files) {
       if (!safePath(f.path)) { throw new Error("unsafe path in archive: " + f.path); }
@@ -291,6 +322,9 @@ fn main(): void {
       const par: string = parentOf(dest);
       if (par !== "") { fs.mkdir(par, { recursive: true }); }
       fs.writeFile(dest, f.data);
+      // Ownership before the mode: chown clears the set-user-id and set-group-id
+      // bits, so restoring the mode last keeps them.
+      restoreOwner(dest, f.uid, f.gid, false);
       if (f.mode !== 0) { fs.chmod(dest, f.mode); }
       fs.utimes(dest, f.mtime, f.mtime);
     }
@@ -299,6 +333,13 @@ fn main(): void {
       const par: string = parentOf(dest);
       if (par !== "") { fs.mkdir(par, { recursive: true }); }
       fs.symlink(l.target, dest);
+      restoreOwner(dest, l.uid, l.gid, true);
+    }
+    for (const h of selHards) {
+      const dest: string = outPath + "/" + h.path;
+      const par: string = parentOf(dest);
+      if (par !== "") { fs.mkdir(par, { recursive: true }); }
+      fs.link(outPath + "/" + h.target, dest);
     }
     // Directory modes and times are set last, deepest first: writing a file
     // into a directory moves its mtime.
@@ -308,11 +349,13 @@ fn main(): void {
     for (let k: f64 = order.length - 1; k >= 0; k--) {
       const d = selDirs[order[k]];
       const dest: string = outPath + "/" + d.path;
+      restoreOwner(dest, d.uid, d.gid, false);
       if (d.mode !== 0) { fs.chmod(dest, d.mode); }
       fs.utimes(dest, d.mtime, d.mtime);
     }
     if (!quiet) {
-      println("crush: " + String(files.length) + " files, " + String(selDirs.length) + " dirs, " + String(selLinks.length) + " links");
+      println("crush: " + String(files.length) + " files, " + String(selDirs.length) + " dirs, " + String(selLinks.length) + " links, " +
+              String(selHards.length) + " hard");
     }
   } else if (cmd === "z") {
     if (paths.length === 0) { throw new Error("z: no archive given"); }
