@@ -300,8 +300,8 @@ options    block shift 19 (average 512 KiB), LZ level 3, dedup on
 
 | run | archive | user time |
 |---|---|---|
-| `crush a slice.bin -o out.cr -q` | 193,561 | 5.83 s |
-| the same with `-p` (stderr to /dev/null) | 193,561 | 5.48 s |
+| `crush a slice.bin -o out.cr -q` | 193,555 | 5.83 s |
+| the same with `-p` (stderr to /dev/null) | 193,555 | 5.48 s |
 
 The progress line costs nothing measurable, and the archive with `-p` is the
 same bytes as without: on a pipe it prints `crush: 12.3%  1.0 MB / 8.0 MB
