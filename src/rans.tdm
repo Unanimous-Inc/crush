@@ -1,35 +1,35 @@
 // rANS for the literal stream, with a self-test: encode a literal sequence,
 // decode it, and refuse to build a block unless the two agree byte for byte.
 
-const RANS_SCALE: number = 4096;
-const RANS_L: number = 8388608;
+const RANS_SCALE: f64 = 4096;
+const RANS_L: f64 = 8388608;
 
-fn ransFill(n: number, v: number): number[] {
-  const a: number[] = [];
-  for (let i: number = 0; i < n; i++) { a.push(v); }
+fn ransFill(n: f64, v: f64): f64[] {
+  const a: f64[] = [];
+  for (let i: f64 = 0; i < n; i++) { a.push(v); }
   return a;
 }
 
-fn ransFreqs(lits: number[]): number[] {
-  const counts: number[] = ransFill(256, 0);
-  for (let i: number = 0; i < lits.length; i++) { counts[lits[i]] = counts[lits[i]] + 1; }
-  const freqs: number[] = ransFill(256, 0);
-  let total: number = 0;
-  for (let s: number = 0; s < 256; s++) {
+fn ransFreqs(lits: f64[]): f64[] {
+  const counts: f64[] = ransFill(256, 0);
+  for (let i: f64 = 0; i < lits.length; i++) { counts[lits[i]] = counts[lits[i]] + 1; }
+  const freqs: f64[] = ransFill(256, 0);
+  let total: f64 = 0;
+  for (let s: f64 = 0; s < 256; s++) {
     if (counts[s] > 0) {
-      const f: number = Math.floor(counts[s] * RANS_SCALE / lits.length);
+      const f: f64 = Math.floor(counts[s] * RANS_SCALE / lits.length);
       freqs[s] = f < 1 ? 1 : f;
       total = total + freqs[s];
     }
   }
-  let best: number = 0;
-  for (let s: number = 1; s < 256; s++) { if (counts[s] > counts[best]) { best = s; } }
+  let best: f64 = 0;
+  for (let s: f64 = 1; s < 256; s++) { if (counts[s] > counts[best]) { best = s; } }
   if (total < RANS_SCALE) { freqs[best] = freqs[best] + (RANS_SCALE - total); }
-  let over: number = total - RANS_SCALE;
+  let over: f64 = total - RANS_SCALE;
   if (over > 0) {
-    for (let s: number = 0; s < 256; s++) {
+    for (let s: f64 = 0; s < 256; s++) {
       if (freqs[s] > 1) {
-        const d: number = Math.min(freqs[s] - 1, over);
+        const d: f64 = Math.min(freqs[s] - 1, over);
         freqs[s] = freqs[s] - d;
         over = over - d;
         if (over === 0) { break; }
@@ -39,52 +39,52 @@ fn ransFreqs(lits: number[]): number[] {
   return freqs;
 }
 
-fn ransCums(freqs: number[]): number[] {
-  const cum: number[] = ransFill(256, 0);
-  let acc: number = 0;
-  for (let s: number = 0; s < 256; s++) { cum[s] = acc; acc = acc + freqs[s]; }
+fn ransCums(freqs: f64[]): f64[] {
+  const cum: f64[] = ransFill(256, 0);
+  let acc: f64 = 0;
+  for (let s: f64 = 0; s < 256; s++) { cum[s] = acc; acc = acc + freqs[s]; }
   return cum;
 }
 
-fn ransSum(freqs: number[]): number {
-  let t: number = 0;
-  for (let s: number = 0; s < 256; s++) { t = t + freqs[s]; }
+fn ransSum(freqs: f64[]): f64 {
+  let t: f64 = 0;
+  for (let s: f64 = 0; s < 256; s++) { t = t + freqs[s]; }
   return t;
 }
 
-fn ransEncode(lits: number[], freqs: number[], cums: number[]): number[] {
-  let state: number = RANS_L;
-  const out: number[] = [];
-  for (let i: number = lits.length - 1; i >= 0; i--) {
-    const s: number = lits[i];
-    const f: number = freqs[s];
-    const xmax: number = Math.floor(RANS_L / RANS_SCALE) * 256 * f;
+fn ransEncode(lits: f64[], freqs: f64[], cums: f64[]): f64[] {
+  let state: f64 = RANS_L;
+  const out: f64[] = [];
+  for (let i: f64 = lits.length - 1; i >= 0; i--) {
+    const s: f64 = lits[i];
+    const f: f64 = freqs[s];
+    const xmax: f64 = Math.floor(RANS_L / RANS_SCALE) * 256 * f;
     while (state >= xmax) {
       out.push(state % 256);
       state = Math.floor(state / 256);
     }
     state = Math.floor(state / f) * RANS_SCALE + (state % f) + cums[s];
   }
-  const res: number[] = [];
+  const res: f64[] = [];
   res.push(state % 256);
   res.push(Math.floor(state / 256) % 256);
   res.push(Math.floor(state / 65536) % 256);
   res.push(Math.floor(state / 16777216) % 256);
-  for (let i: number = out.length - 1; i >= 0; i--) { res.push(out[i]); }
+  for (let i: f64 = out.length - 1; i >= 0; i--) { res.push(out[i]); }
   return res;
 }
 
-fn ransDecode(buf: number[], n: number, freqs: number[], cums: number[]): number[] {
-  const slotToSym: number[] = ransFill(RANS_SCALE, 0);
-  for (let s: number = 0; s < 256; s++) {
-    for (let k: number = 0; k < freqs[s]; k++) { slotToSym[cums[s] + k] = s; }
+fn ransDecode(buf: f64[], n: f64, freqs: f64[], cums: f64[]): f64[] {
+  const slotToSym: f64[] = ransFill(RANS_SCALE, 0);
+  for (let s: f64 = 0; s < 256; s++) {
+    for (let k: f64 = 0; k < freqs[s]; k++) { slotToSym[cums[s] + k] = s; }
   }
-  let state: number = buf[0] + buf[1] * 256 + buf[2] * 65536 + buf[3] * 16777216;
-  let pos: number = 4;
-  const out: number[] = [];
-  for (let i: number = 0; i < n; i++) {
-    const slot: number = state % RANS_SCALE;
-    const s: number = slotToSym[slot];
+  let state: f64 = buf[0] + buf[1] * 256 + buf[2] * 65536 + buf[3] * 16777216;
+  let pos: f64 = 4;
+  const out: f64[] = [];
+  for (let i: f64 = 0; i < n; i++) {
+    const slot: f64 = state % RANS_SCALE;
+    const s: f64 = slotToSym[slot];
     out.push(s);
     state = freqs[s] * Math.floor(state / RANS_SCALE) + slot - cums[s];
     while (state < RANS_L && pos < buf.length) {
@@ -96,14 +96,14 @@ fn ransDecode(buf: number[], n: number, freqs: number[], cums: number[]): number
 }
 
 /// Round-trip a literal sequence; returns true when every byte comes back.
-fn ransSelfTest(lits: number[]): boolean {
-  const freqs: number[] = ransFreqs(lits);
+fn ransSelfTest(lits: f64[]): boolean {
+  const freqs: f64[] = ransFreqs(lits);
   if (ransSum(freqs) !== RANS_SCALE) { return false; }
-  const cums: number[] = ransCums(freqs);
-  const buf: number[] = ransEncode(lits, freqs, cums);
-  const back: number[] = ransDecode(buf, lits.length, freqs, cums);
+  const cums: f64[] = ransCums(freqs);
+  const buf: f64[] = ransEncode(lits, freqs, cums);
+  const back: f64[] = ransDecode(buf, lits.length, freqs, cums);
   if (back.length !== lits.length) { return false; }
-  for (let i: number = 0; i < lits.length; i++) {
+  for (let i: f64 = 0; i < lits.length; i++) {
     if (back[i] !== lits[i]) { return false; }
   }
   return true;
