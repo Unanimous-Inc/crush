@@ -1,0 +1,317 @@
+name: Release
+
+# A release starts from a tag: pushing vX.Y.Z builds the crush binary for
+# Linux x86-64 and for macOS on both architectures, checks each binary before
+# it is uploaded, and publishes them with a checksum file and install.sh.
+# workflow_dispatch re-runs an existing tag. The tag is the version: VERSION at
+# that tag must say the same thing.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (the tag v<version> must already exist)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # The tandem compiler that builds crush comes from tandem's main branch: the
+  # tree uses the f64 type name and the explicit receiver, which the 4.13.0
+  # release predates.
+  TANDEM_REPO: https://github.com/Unanimous-Inc/tandem.git
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the version and tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+          else
+            tag="v${INPUT_VERSION#v}"
+          fi
+          version="${tag#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'${version}' is not a version of the form X.Y.Z"
+            exit 1
+          fi
+          printf 'version=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
+
+      - name: The tag must be the version in VERSION
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git fetch --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}"; then
+            echo "::error::tag ${TAG} does not exist on origin; push the tag first"
+            exit 1
+          fi
+          declared=$(git show "refs/tags/${TAG}:VERSION" | tr -d '[:space:]')
+          if [ "$declared" != "$VERSION" ]; then
+            echo "::error::tag ${TAG} releases ${VERSION} but VERSION at that tag says '${declared}'"
+            exit 1
+          fi
+          echo "VERSION at ${TAG} says ${declared}"
+
+      - name: The tagged commit must be on main
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          commit=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::$(git log -1 --format='%h %s' "$commit") is not on main"
+            exit 1
+          fi
+
+      - name: The release must not exist yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release ${TAG} already exists"
+            exit 1
+          fi
+
+  linux:
+    name: Linux x86_64
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.preflight.outputs.tag }}
+          persist-credentials: false
+
+      - name: Install a C toolchain for tandem
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            clang-18 lld-18 llvm-18
+          sudo apt-get install -y -qq libsqlite3-0 libzstd1 liblzma5 || true
+
+      - name: Build the tandem compiler from main
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "$TANDEM_REPO" "$RUNNER_TEMP/tandem"
+          make -C "$RUNNER_TEMP/tandem" -j"$(nproc)"
+          "$RUNNER_TEMP/tandem/bin/tandem" --version
+          echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
+          echo "PATH=$RUNNER_TEMP/tandem/bin:$PATH" >> "$GITHUB_ENV"
+
+      - name: Build crush
+        run: |
+          set -euo pipefail
+          make TANDEM="$TANDEM" build
+          ./bin/crush --version
+
+      - name: The binary must answer before it is packaged
+        run: |
+          set -euo pipefail
+          out=$(./bin/crush --version)
+          [ "$out" = "crush ${VERSION}" ] || { echo "::error::--version printed '${out}'"; exit 1; }
+          ./bin/crush --help | grep -q 'crush info'
+          ./bin/crush info | grep -q "^crush ${VERSION}$"
+          work=$(mktemp -d)
+          printf 'hello crush\n' > "$work/in.txt"
+          ./bin/crush a "$work/in.txt" -o "$work/in.cr" -q
+          ./bin/crush t "$work/in.cr" -q
+          ./bin/crush x "$work/in.cr" -o "$work/out" -q
+          cmp "$work/in.txt" "$work/out/in.txt"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          packaging/package.sh bin/crush dist
+          ls -la dist
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: crush-linux-x86_64
+          path: dist/crush-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  macos:
+    name: macOS (${{ matrix.arch }})
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      CRUSH_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.preflight.outputs.tag }}
+          persist-credentials: false
+
+      - name: Host
+        run: |
+          uname -m
+          sw_vers
+          cc --version | head -2
+
+      - name: Build the tandem compiler from main
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "$TANDEM_REPO" "$RUNNER_TEMP/tandem"
+          make -C "$RUNNER_TEMP/tandem" -j2
+          "$RUNNER_TEMP/tandem/bin/tandem" --version
+          echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
+
+      - name: Build crush
+        run: |
+          set -euo pipefail
+          make TANDEM="$TANDEM" build
+          file bin/crush
+
+      - name: The binary must answer before it is packaged
+        run: |
+          set -euo pipefail
+          out=$(./bin/crush --version)
+          [ "$out" = "crush ${VERSION}" ] || { echo "::error::--version printed '${out}'"; exit 1; }
+          ./bin/crush --help | grep -q 'crush info'
+          ./bin/crush info | grep -q "^crush ${VERSION}$"
+          work=$(mktemp -d)
+          printf 'hello crush\n' > "$work/in.txt"
+          ./bin/crush a "$work/in.txt" -o "$work/in.cr" -q
+          ./bin/crush t "$work/in.cr" -q
+          ./bin/crush x "$work/in.cr" -o "$work/out" -q
+          cmp "$work/in.txt" "$work/out/in.txt"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          CRUSH_OS=macos packaging/package.sh bin/crush dist
+          ls -la dist
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: crush-macos-${{ matrix.arch }}
+          path: dist/crush-*-macos-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [preflight, linux, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.preflight.outputs.tag }}
+          persist-credentials: false
+
+      - name: Collect the artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -l ./*.tar.gz
+          sha256sum ./*.tar.gz > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          cat SHA256SUMS
+
+      - name: The installer travels with the release
+        run: |
+          set -euo pipefail
+          install -m 755 install.sh dist/install.sh
+          sh -n dist/install.sh
+
+      - name: Release notes
+        run: |
+          set -euo pipefail
+          {
+            echo "crush ${VERSION}: a lossless compressor written in tandem."
+            echo ""
+            echo "| file | for |"
+            echo "| --- | --- |"
+            echo "| \`crush-${VERSION}-linux-x86_64.tar.gz\` | Linux x86-64 |"
+            echo "| \`crush-${VERSION}-macos-arm64.tar.gz\` | Apple silicon Macs |"
+            echo "| \`crush-${VERSION}-macos-x86_64.tar.gz\` | Intel Macs |"
+            echo ""
+            echo "Install with:"
+            echo ""
+            echo '```'
+            echo "curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | sh"
+            echo '```'
+            echo ""
+            echo "or unpack the tarball for your machine and put \`crush\` on your PATH. \`SHA256SUMS\` covers all three."
+            echo ""
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } > dist/RELEASE-NOTES.md
+          cat dist/RELEASE-NOTES.md
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            dist/crush-*.tar.gz \
+            dist/SHA256SUMS \
+            dist/install.sh \
+            --verify-tag \
+            --title "crush ${VERSION}" \
+            --notes-file dist/RELEASE-NOTES.md
