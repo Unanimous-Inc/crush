@@ -137,9 +137,14 @@ then reads the index and the blocks it was asked for, and nothing else.
 * The header: CRC-32C.
 * The whole content: CRC-32C and total length in the trailer, checked by `crush t`
   (`verify` in the library) over the decoded blocks in archive order.
+* Each file's size: the sum of the block lengths it names in the index,
+  checked by `checkArchive`.
 
 A mismatch is reported and stops extraction; a corrupt archive is never unpacked
-silently.
+silently. `crush t` (`checkArchive` in the library) names the first entry that
+fails: `block 3 (src/a.txt): crc mismatch`, `file x: 12 bytes of blocks where the
+index says 20`, `trailer: content checksum does not match`, or `index: ...` when
+the index itself does not read.
 
 ## Blocks
 
