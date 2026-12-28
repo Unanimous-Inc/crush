@@ -351,5 +351,5 @@ the same archive.
 Streams: `crush a slice.bin -o - -q | crush x - -o dir -q` on the same 1 MiB
 file, 3 reps, load 8.9-14.9: 6.64 s user (one compress and one extract with
 nothing on disk in between), and the file that comes out is byte-identical to
-the input. An archive read from `-` holds one file called `stdin`; an archive
-read from a path keeps the path's name.
+the input. Archiving from `-` stores one file called `stdin`; archiving a path
+keeps the path's name.
