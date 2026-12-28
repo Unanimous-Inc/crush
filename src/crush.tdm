@@ -834,13 +834,14 @@ export interface Options {
   blockShift: f64;
   engine: f64;
   dedup: boolean;
+  level: f64;
 }
 
 // The defaults the command line and the plain compress calls use: content-
-// defined cuts at shift 19 (average 512 KiB), the per-block chooser, and
-// repeated blocks stored once.
+// defined cuts at shift 19 (average 512 KiB), the per-block chooser, repeated
+// blocks stored once, and LZ effort level 3, the parse the engine started with.
 export fn defaultOptions(): Options {
-  const o: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: true };
+  const o: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 };
   return o;
 }
 
@@ -907,7 +908,7 @@ class Builder {
   links: LinkEnt[] = [];
   blocks: Rec[] = [];
   seen: Seen = new Seen();
-  opts: Options = { blockShift: 19, engine: 0, dedup: true };
+  opts: Options = { blockShift: 19, engine: 0, dedup: true, level: 3 };
   contentCrc: f64 = 0xFFFFFFFF;
   contentLen: f64 = 0;
 }
@@ -983,7 +984,7 @@ fn addFile(b: Builder, data: f64[], rel: string, mode: f64, secs: f64, nanos: f6
       rec.recLen = bytes.length;
       for (let i: f64 = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
     } else {
-      const coded: f64[] = compressBlock(raw, b.opts.engine, 3);
+      const coded: f64[] = compressBlock(raw, b.opts.engine, b.opts.level);
       rec.kind = coded[0];
       const payload: f64[] = coded.slice(1);
       const bytes: f64[] = makeRecord(rec.kind, raw.length, crc, 0, payload);
@@ -1277,12 +1278,16 @@ export fn compressTreeOpts(tree: TreeSpec, opts: Options): f64[] {
   let shift: f64 = Math.floor(opts.blockShift);
   if (shift < 16) { shift = 16; }
   if (shift > 28) { shift = 28; }
+  let level: f64 = Math.floor(opts.level);
+  if (level !== level) { level = 3; }
+  if (level < 1) { level = 1; }
+  if (level > 9) { level = 9; }
   if (opts.engine !== ENGINE_AUTO && opts.engine !== ENGINE_STORE &&
       opts.engine !== ENGINE_LZ && opts.engine !== ENGINE_BWT) {
     throw new Error("unknown engine " + String(opts.engine));
   }
   const b: Builder = new Builder();
-  b.opts = { blockShift: shift, engine: opts.engine, dedup: opts.dedup };
+  b.opts = { blockShift: shift, engine: opts.engine, dedup: opts.dedup, level: level };
   for (let i: f64 = 0; i < 6; i++) { b.out.push(MAGIC[i]); }
   b.out.push(1);
   b.out.push(shift);

@@ -213,6 +213,7 @@ const dflt = defaultOptions();
 assert(dflt.blockShift === 19);
 assert(dflt.engine === ENGINE_AUTO);
 assert(dflt.dedup === true);
+assert(dflt.level === 3);
 
 // Compressible prose: word text from a small LCG, 400 KB.
 const prose: f64[] = [];
@@ -226,7 +227,7 @@ while (prose.length < 400000) {
 const proseSpec: FileSpec = { path: "prose.txt", data: prose, mode: 420, mtime: 1 };
 const proseTree: TreeSpec = { files: [proseSpec], dirs: [], links: [] };
 
-const lzOpts: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true };
+const lzOpts: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 3 };
 const lzBlob: f64[] = compressTreeOpts(proseTree, lzOpts);
 const lzBlocks = blocks(lzBlob);
 assert(lzBlocks.length >= 1);
@@ -241,7 +242,7 @@ for (let i: f64 = 0; i < prose.length; i++) {
   if (lzOut[0].data[i] !== prose[i]) { throw new Error("lz archive differs at " + String(i)); }
 }
 
-const bwtOpts: Options = { blockShift: 19, engine: ENGINE_BWT, dedup: true };
+const bwtOpts: Options = { blockShift: 19, engine: ENGINE_BWT, dedup: true, level: 3 };
 const bwtBlob: f64[] = compressTreeOpts(proseTree, bwtOpts);
 const bwtBlocks = blocks(bwtBlob);
 assert(bwtBlocks.length >= 1);
@@ -255,7 +256,7 @@ for (let i: f64 = 0; i < prose.length; i++) {
   if (bwtOut[0].data[i] !== prose[i]) { throw new Error("bwt archive differs at " + String(i)); }
 }
 
-const storeOpts: Options = { blockShift: 19, engine: ENGINE_STORE, dedup: true };
+const storeOpts: Options = { blockShift: 19, engine: ENGINE_STORE, dedup: true, level: 3 };
 const storeBlob: f64[] = compressTreeOpts(proseTree, storeOpts);
 const storeBlocks = blocks(storeBlob);
 for (const blk of storeBlocks) {
@@ -267,7 +268,7 @@ assert(storeBlob.length > bwtBlob.length);
 
 // A smaller block shift cuts the same file into more blocks, and the header
 // records the shift (clamped to 16..28).
-const s16Opts: Options = { blockShift: 16, engine: ENGINE_LZ, dedup: true };
+const s16Opts: Options = { blockShift: 16, engine: ENGINE_LZ, dedup: true, level: 3 };
 const s16Blob: f64[] = compressTreeOpts(proseTree, s16Opts);
 assert(s16Blob[7] === 16);
 const s16Blocks = blocks(s16Blob);
@@ -278,16 +279,16 @@ assert(s16Out[0].data.length === prose.length);
 for (let i: f64 = 0; i < prose.length; i++) {
   if (s16Out[0].data[i] !== prose[i]) { throw new Error("shift-16 archive differs at " + String(i)); }
 }
-const sLowOpts: Options = { blockShift: 4, engine: ENGINE_STORE, dedup: true };
+const sLowOpts: Options = { blockShift: 4, engine: ENGINE_STORE, dedup: true, level: 3 };
 const sLowBlob: f64[] = compressTreeOpts(proseTree, sLowOpts);
 assert(sLowBlob[7] === 16);
-const sHighOpts: Options = { blockShift: 40, engine: ENGINE_STORE, dedup: true };
+const sHighOpts: Options = { blockShift: 40, engine: ENGINE_STORE, dedup: true, level: 3 };
 const sHighBlob: f64[] = compressTreeOpts(proseTree, sHighOpts);
 assert(sHighBlob[7] === 28);
 
 // No dedup: the repeated file and the shifted copy are stored again, so no
 // block is a reference and the archive is larger.
-const noDedupOpts: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: false };
+const noDedupOpts: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: false, level: 3 };
 const noDedupBlob: f64[] = compressTreeOpts(tree, noDedupOpts);
 const ndBlocks = blocks(noDedupBlob);
 assert(ndBlocks.length === 6);
@@ -307,7 +308,7 @@ for (let i: f64 = 0; i < big.length; i++) {
 // An unknown engine is refused.
 let badEngine: boolean = false;
 try {
-  const badOpts: Options = { blockShift: 19, engine: 9, dedup: true };
+  const badOpts: Options = { blockShift: 19, engine: 9, dedup: true, level: 3 };
   compressTreeOpts(proseTree, badOpts);
 } catch (e) { badEngine = true; }
 assert(badEngine);
