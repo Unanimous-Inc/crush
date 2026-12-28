@@ -1,6 +1,6 @@
 // crush - the command line over the library in crush.tdm.
 
-import { compressTreeOpts, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, verify, blocks, kindName, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT, Options, DirInfo, LinkInfo } from "./crush.tdm";
+import { compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, verify, blocks, kindName, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT, Options, DirInfo, LinkInfo } from "./crush.tdm";
 import { collect } from "./walk.tdm";
 import { isGzip, recompressGzip } from "./gzip.tdm";
 import { isZip, recompressZip } from "./zip.tdm";
@@ -184,7 +184,36 @@ fn main(): void {
       throw new Error("output exists: " + outPath + " (use -f to overwrite)");
     }
     const res = collect(paths);
-    const out: f64[] = compressTreeOpts(res.tree, opts);
+    let out: f64[] = [];
+    if (progress) {
+      // A progress line on stderr: rewritten on a terminal, one line every
+      // 5 s on a pipe so nothing is lost to a carriage return.
+      const tty: boolean = os.stderr.isTTY === true;
+      const t0: f64[] = os.hrtime();
+      let last: f64 = -1;
+      let wrote: boolean = false;
+      const tick = (done: f64, tot: f64): void => {
+        const now: f64[] = os.hrtime();
+        const ms: f64 = (now[0] - t0[0]) * 1000 + (now[1] - t0[1]) / 1000000;
+        if (last >= 0 && ms - last < (tty ? 120 : 5000)) { return; }
+        last = ms;
+        const el: f64 = ms / 1000;
+        const rate: f64 = el > 0 ? done / el / 1000000 : 0;
+        const pct: f64 = tot > 0 ? done * 100 / tot : 0;
+        const line: string = pct.toFixed(1) + "%  " + humanBytes(done) + " / " + humanBytes(tot) + "  " +
+                             rate.toFixed(1) + " MB/s";
+        if (tty) {
+          process.stderr.write("\r" + line + "   ");
+          wrote = true;
+        } else {
+          process.stderr.write("crush: " + line + "\n");
+        }
+      };
+      out = compressTreeProgress(res.tree, opts, tick);
+      if (wrote) { process.stderr.write("\r" + String.fromCodePoint(27) + "[K"); }
+    } else {
+      out = compressTreeOpts(res.tree, opts);
+    }
     fs.writeFile(outPath, out);
     let total: f64 = 0;
     for (const f of res.tree.files) { total = total + f.data.length; }
