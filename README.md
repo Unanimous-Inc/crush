@@ -69,6 +69,7 @@ import { compress, extract, list, verify } from "crush";
 | `compressFiles(files: FileSpec[]): f64[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
 | `compressTree(tree: TreeSpec): f64[]` | one archive holding `{ files, dirs, links }` with modes and times |
 | `compressTreeOpts(tree: TreeSpec, opts: Options): f64[]` | the same with `{ blockShift, engine, dedup, level }`; `compressFilesOpts` is the files-only form |
+| `compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, total: f64) => void): f64[]` | the same, calling `tick(codedBytes, totalBytes)` after every block; the archive is byte-identical |
 | `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
 | `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
 | `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
@@ -120,6 +121,10 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   repeated blocks again, and `--level N` (1..9, default 3) sets the LZ parse
   effort: the chain depth and match length the search stops at, and from
   level 4 a lazy match. The library takes the same four in `Options`.
+* The command line reports on itself: `crush --version` prints the version,
+  `crush info` the cpu, memory, engines and format, `--help` the usage; short
+  flags combine (`-pf`), `-o` and `-i` take attached values (`-ofoo.cr`), and
+  `-p` prints a progress line on stderr while `crush a` codes a block.
 * Selective extraction and listing: `crush l -i PATH` and `crush x -i PATH`
   take a file or a folder (repeatable), decode only the matching files' blocks
   and write nothing else. `crush a`, `crush x` and `crush z` refuse to
@@ -144,8 +149,8 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   unchanged. A zip64 entry whose size or offset is past 4 GiB is written with
   zip64 extra fields but has not been exercised at that size (the rewrite
   holds the archive in memory).
-* Progress (`-p`) and worker threads: the tandem build is single-threaded and
-  has no `-p` flag yet.
+* Worker threads: the tandem build is single-threaded and has no `-j`, so a
+  block never codes in parallel (`-p` shows how far a single thread has got).
 * Hard links are stored as two ordinary files; ownership (uid/gid) is not
   stored; a symlink's own mtime is not restored on extraction.
 
