@@ -5,6 +5,9 @@ build:
 	mkdir -p bin
 	$(TANDEM) build src/main.tdm -o $(BIN)
 
+package: build
+	sh packaging/package.sh $(BIN)
+
 test: build
 	sh tests/roundtrip.sh $(BIN)
 	sh tests/multi.sh $(BIN)
