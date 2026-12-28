@@ -218,6 +218,8 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   holds the archive in memory).
 * Worker threads: the tandem build is single-threaded and has no `-j`, so a
   block never codes in parallel (`-p` shows how far a single thread has got).
+* Windows: the release carries Linux x86-64 and macOS (arm64, x86_64) binaries
+  only; `install.sh` refuses any other system.
 * Hard links are records in the index and come back as links; ownership
   (uid/gid) is stored for every entry and restored when the process may set
   it. A symlink's own mtime is not restored on extraction.
