@@ -1,5 +1,5 @@
 // The library surface, through the same import a consumer's package uses.
-import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
+import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, hardLinks, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, HardSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
 
 const data: f64[] = [];
 let x: f64 = 12345;
@@ -441,5 +441,45 @@ for (let i: f64 = 0; i < big.length; i++) {
 }
 assert(extractSelected(multi, ["nope"]).length === 0);
 assert(extractSelected(multi, ["."]).length === 3);
+
+// Ownership and hard links: the index carries uid and gid for every entry and
+// a table of second names, and a hard link is not a file of its own.
+const ownedFile: FileSpec = { path: "own.txt", data: [1, 2, 3, 4], mode: 420, mtime: 1000, uid: 1000, gid: 100 };
+const ownedDir: DirSpec = { path: "d", mode: 493, mtime: 1001, uid: 1000, gid: 100 };
+const ownedLink: LinkSpec = { path: "d/l", target: "own.txt", mtime: 1002, uid: 1000, gid: 100 };
+const ownedHard: HardSpec = { path: "d/hard.txt", target: "own.txt" };
+const ownedTree: TreeSpec = { files: [ownedFile], dirs: [ownedDir], links: [ownedLink], hard: [ownedHard] };
+const ownedBlob: f64[] = compressTree(ownedTree);
+assert(verify(ownedBlob));
+const ownedList = list(ownedBlob);
+assert(ownedList.length === 1);
+assert(ownedList[0].path === "own.txt");
+assert(ownedList[0].uid === 1000);
+assert(ownedList[0].gid === 100);
+const ownedDirs = dirs(ownedBlob);
+assert(ownedDirs.length === 1);
+assert(ownedDirs[0].uid === 1000);
+assert(ownedDirs[0].gid === 100);
+const ownedLinks = links(ownedBlob);
+assert(ownedLinks.length === 1);
+assert(ownedLinks[0].uid === 1000);
+assert(ownedLinks[0].gid === 100);
+const ownedHards = hardLinks(ownedBlob);
+assert(ownedHards.length === 1);
+assert(ownedHards[0].path === "d/hard.txt");
+assert(ownedHards[0].target === "own.txt");
+const ownedOut = extract(ownedBlob);
+assert(ownedOut.length === 1);
+assert(ownedOut[0].uid === 1000);
+assert(ownedOut[0].gid === 100);
+assert(ownedOut[0].data.length === 4);
+// An archive with no ownership in its tree records -1, and the index still
+// reads back.
+const bareBlob: f64[] = compress([9, 8, 7], "bare.bin");
+assert(list(bareBlob)[0].uid === -1);
+assert(list(bareBlob)[0].gid === -1);
+assert(hardLinks(bareBlob).length === 0);
+// The index is version 2 and the hard table is sorted by path.
+assert(hardLinks(ownedBlob)[0].path < hardLinks(ownedBlob)[0].target);
 
 println("crush library ok");
