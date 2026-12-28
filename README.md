@@ -335,3 +335,15 @@ The hard link is a 20-byte record (`hard  src/hard.txt -> src/a.txt`) and the
 copy is a block reference, so the 3.1 MB tree is 193,725 bytes. Extraction
 writes two files and links them: both come back with link count 2 on one
 inode, and the owner recorded in the index is restored to each entry.
+
+Integrity on the same 1 MiB slice (`sl.cr`, 193,560 bytes), single-threaded,
+3 reps, load 8.9-14.9 (user time is the median):
+
+| run | user time |
+|---|---|
+| `crush t sl.cr` | 0.61 s |
+| `crush x sl.cr -o dir` | 0.20 s |
+
+`crush t` decodes every block and checks two CRCs over the content (the block's
+own and the whole-archive one), so it costs about three times the extraction of
+the same archive.
