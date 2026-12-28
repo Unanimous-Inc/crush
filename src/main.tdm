@@ -1,7 +1,7 @@
 // crush - the command line over the library in crush.tdm.
 
-import { compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, hardLinks, verify, blocks, kindName, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT, Options, DirInfo, LinkInfo, HardInfo } from "./crush.tdm";
-import { collect } from "./walk.tdm";
+import { compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, hardLinks, verify, checkArchive, blocks, kindName, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT, Options, DirInfo, LinkInfo, HardInfo, FileSpec } from "./crush.tdm";
+import { collect, WalkResult } from "./walk.tdm";
 import { isGzip, recompressGzip } from "./gzip.tdm";
 import { isZip, recompressZip } from "./zip.tdm";
 
@@ -9,16 +9,48 @@ const VERSION: string = "0.2.0";
 
 fn usage(): void {
   println("crush - a lossless compressor (tandem)");
-  println("  crush a <path>... [-o out.cr]   archive files and directories");
+  println("  crush a <path>... [-o out.cr]   archive files and directories (- for stdin/stdout)");
   println("      [--engine auto|lz|bwt|store] [--block-shift N] [--level 1..9] [--no-dedup] [-p] [-f] [-q]");
   println("  crush x <archive.cr> [-o dir] [-i path]... [-f] [-q]   extract");
   println("  crush l [-v] [-i path]... <archive.cr>   list (with -v: each block's engine)");
-  println("  crush t <archive.cr>            test integrity");
+  println("  crush t <archive.cr>            test integrity (names the first bad entry)");
   println("  crush z <file> [-o out] [-f] [-q]   recompress the deflate streams in a gzip or zip");
   println("  crush info                      show the machine and the engines");
   println("  crush --version                 print the version");
   println("Single-letter flags combine, as in -pf; -o and -i take the rest of");
   println("the word or the next argument as their value (-ofoo.cr or -o foo.cr).");
+}
+
+// Reading an input that may be the standard input and writing an output that
+// may be the standard output: "-" names the stream, so crush composes in a
+// pipe (crush a - -o - | crush x - -o dir).
+fn readAllStdin(): f64[] {
+  const out: f64[] = [];
+  while (true) {
+    const chunk: f64[] = fs.readBytes(0, 1048576);
+    if (chunk.length === 0) { break; }
+    for (let i: f64 = 0; i < chunk.length; i++) { out.push(chunk[i]); }
+  }
+  return out;
+}
+
+fn writeAllStdout(data: f64[]): void {
+  let off: f64 = 0;
+  while (off < data.length) {
+    const n: f64 = fs.write(1, data.slice(off));
+    if (n <= 0) { throw new Error("cannot write to the standard output"); }
+    off = off + n;
+  }
+}
+
+fn readInput(path: string): f64[] {
+  if (path === "-") { return readAllStdin(); }
+  return fs.readFileBytes(path);
+}
+
+fn writeOutput(path: string, data: f64[]): void {
+  if (path === "-") { writeAllStdout(data); return; }
+  fs.writeFile(path, data);
 }
 
 fn humanBytes(n: f64): string {
@@ -188,8 +220,11 @@ fn main(): void {
   }
   if (cmd === "a") {
     if (paths.length === 0) { throw new Error("a: no input given"); }
+    const fromStdin: boolean = paths.length === 1 && paths[0] === "-";
     if (outPath === "") {
-      if (paths.length === 1) {
+      if (fromStdin) {
+        outPath = "-";
+      } else if (paths.length === 1) {
         let p: string = paths[0];
         while (p.length > 1 && p.charAt(p.length - 1) === "/") { p = p.slice(0, p.length - 1); }
         outPath = p + ".cr";
@@ -197,10 +232,18 @@ fn main(): void {
         outPath = "out.cr";
       }
     }
-    if (fs.exists(outPath) && !force) {
+    if (outPath !== "-" && fs.exists(outPath) && !force) {
       throw new Error("output exists: " + outPath + " (use -f to overwrite)");
     }
-    const res = collect(paths);
+    let res: WalkResult = collect([]);
+    if (fromStdin) {
+      // One file called "stdin" with a fixed mode and stamp: the stream
+      // carries no metadata, and a constant keeps the archive the same twice.
+      const streamed: FileSpec = { path: "stdin", data: readAllStdin(), mode: 420, mtime: 0 };
+      res.tree.files.push(streamed);
+    } else {
+      res = collect(paths);
+    }
     let out: f64[] = [];
     if (progress) {
       // A progress line on stderr: rewritten on a terminal, one line every
@@ -231,19 +274,23 @@ fn main(): void {
     } else {
       out = compressTreeOpts(res.tree, opts);
     }
-    fs.writeFile(outPath, out);
+    writeOutput(outPath, out);
     let total: f64 = 0;
     for (const f of res.tree.files) { total = total + f.data.length; }
     if (!quiet) {
-      println("crush: " + String(res.tree.files.length) + " files, " + String(res.tree.dirs.length) + " dirs, " +
-              String(res.tree.links.length) + " links, " + String(total) + " -> " + String(out.length) + " bytes");
+      // The summary goes to stderr when the archive itself goes to stdout, so
+      // a pipe carries the archive and nothing else.
+      const msg: string = "crush: " + String(res.tree.files.length) + " files, " + String(res.tree.dirs.length) + " dirs, " +
+                          String(res.tree.links.length) + " links, " + String(total) + " -> " + String(out.length) + " bytes";
+      if (outPath === "-") { process.stderr.write(msg + "\n"); } else { println(msg); }
       if (res.skipped > 0) {
-        println("crush: " + String(res.skipped) + " skipped (not a regular file, directory or symlink)");
+        const sm: string = "crush: " + String(res.skipped) + " skipped (not a regular file, directory or symlink)";
+        if (outPath === "-") { process.stderr.write(sm + "\n"); } else { println(sm); }
       }
     }
   } else if (cmd === "l") {
     if (paths.length === 0) { throw new Error("l: no archive given"); }
-    const blob: f64[] = fs.readFileBytes(paths[0]);
+    const blob: f64[] = readInput(paths[0]);
     const fl = filters.length > 0 ? listSelected(blob, filters) : list(blob);
     for (const f of fl) {
       println(String(f.size) + "  " + f.path);
@@ -268,11 +315,14 @@ fn main(): void {
     }
   } else if (cmd === "t") {
     if (paths.length === 0) { throw new Error("t: no archive given"); }
-    verify(fs.readFileBytes(paths[0]));
-    if (!quiet) { println("crush: ok"); }
+    const chk = checkArchive(readInput(paths[0]));
+    if (!chk.ok) { throw new Error("crush: " + chk.fault); }
+    if (!quiet) {
+      println("crush: ok (" + String(chk.files) + " files, " + String(chk.blocks) + " blocks)");
+    }
   } else if (cmd === "x") {
     if (paths.length === 0) { throw new Error("x: no archive given"); }
-    const blob: f64[] = fs.readFileBytes(paths[0]);
+    const blob: f64[] = readInput(paths[0]);
     if (outPath === "") { outPath = "."; }
     const ds = dirs(blob);
     const ls = links(blob);
@@ -360,20 +410,24 @@ fn main(): void {
   } else if (cmd === "z") {
     if (paths.length === 0) { throw new Error("z: no archive given"); }
     if (outPath === "") { outPath = paths[0] + ".crush"; }
-    if (fs.exists(outPath) && !force) {
+    if (outPath !== "-" && fs.exists(outPath) && !force) {
       throw new Error("output exists: " + outPath + " (use -f to overwrite)");
     }
-    const src: f64[] = fs.readFileBytes(paths[0]);
+    const src: f64[] = readInput(paths[0]);
     if (isGzip(src)) {
       const out: f64[] = recompressGzip(src);
-      fs.writeFile(outPath, out);
-      if (!quiet) { println("crush: gzip " + String(src.length) + " -> " + String(out.length) + " bytes"); }
+      writeOutput(outPath, out);
+      if (!quiet) {
+        const gm: string = "crush: gzip " + String(src.length) + " -> " + String(out.length) + " bytes";
+        if (outPath === "-") { process.stderr.write(gm + "\n"); } else { println(gm); }
+      }
     } else if (isZip(src)) {
       const res = recompressZip(src);
-      fs.writeFile(outPath, res.data);
+      writeOutput(outPath, res.data);
       if (!quiet) {
-        println("crush: " + String(res.entries) + " entries, " + String(res.rewritten) + " rewritten, " +
-                String(res.before) + " -> " + String(res.after) + " bytes");
+        const zm: string = "crush: " + String(res.entries) + " entries, " + String(res.rewritten) + " rewritten, " +
+                           String(res.before) + " -> " + String(res.after) + " bytes";
+        if (outPath === "-") { process.stderr.write(zm + "\n"); } else { println(zm); }
       }
     } else {
       throw new Error("z: not a gzip or zip archive");
