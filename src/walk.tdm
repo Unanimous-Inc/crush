@@ -3,7 +3,7 @@
 // relative and never start with a slash, so extracting an archive cannot
 // write outside the output directory.
 
-import { FileSpec, DirSpec, LinkSpec, TreeSpec } from "./crush.tdm";
+import { FileSpec, DirSpec, LinkSpec, HardSpec, TreeSpec } from "./crush.tdm";
 
 export interface WalkResult {
   tree: TreeSpec;
@@ -29,34 +29,77 @@ fn storedRoot(input: string): string {
   return s;
 }
 
-fn addEntry(res: WalkResult, abs: string, rel: string): void {
+// A regular file with more than one link is recorded with its inode key, so
+// that after the walk one name of each group can be stored as the file and
+// the rest as hard links to it.
+fn addEntry(res: WalkResult, abs: string, rel: string, keys: string[], idx: f64[]): void {
   const st = fs.lstat(abs);
   const mode: f64 = st.mode % 4096;
   const mtime: f64 = st.mtimeMs / 1000;
+  const uid: f64 = st.uid;
+  const gid: f64 = st.gid;
   if (st.isSymbolicLink) {
-    const l: LinkSpec = { path: rel, target: fs.readlink(abs), mtime: mtime };
+    const l: LinkSpec = { path: rel, target: fs.readlink(abs), mtime: mtime, uid: uid, gid: gid };
     res.tree.links.push(l);
   } else if (st.isDirectory) {
-    const d: DirSpec = { path: rel, mode: mode, mtime: mtime };
+    const d: DirSpec = { path: rel, mode: mode, mtime: mtime, uid: uid, gid: gid };
     res.tree.dirs.push(d);
   } else if (st.isFile) {
-    const f: FileSpec = { path: rel, data: fs.readFileBytes(abs), mode: mode, mtime: mtime };
+    const f: FileSpec = { path: rel, data: fs.readFileBytes(abs), mode: mode, mtime: mtime, uid: uid, gid: gid };
     res.tree.files.push(f);
+    if (st.nlink > 1) {
+      keys.push(String(st.dev) + ":" + String(st.ino));
+      idx.push(res.tree.files.length - 1);
+    }
   } else {
     res.skipped = res.skipped + 1;
   }
 }
 
-fn walkDir(res: WalkResult, abs: string, rel: string): void {
+// One file per inode: the name that sorts first is kept as the file, and the
+// other names of the same inode become hard links to it. The choice is by
+// path, not by readdir order, so two runs over a tree give the same archive.
+fn linkDuplicates(res: WalkResult, keys: string[], idx: f64[], hards: HardSpec[]): void {
+  const kept: FileSpec[] = [];
+  for (let i: f64 = 0; i < res.tree.files.length; i++) {
+    const f: FileSpec = res.tree.files[i];
+    let key: string = "";
+    for (let k: f64 = 0; k < idx.length; k++) {
+      if (idx[k] === i) { key = keys[k]; }
+    }
+    if (key === "") {
+      kept.push(f);
+      continue;
+    }
+    let canonical: string = f.path;
+    for (let j: f64 = 0; j < res.tree.files.length; j++) {
+      const g: FileSpec = res.tree.files[j];
+      let k2: string = "";
+      for (let k: f64 = 0; k < idx.length; k++) {
+        if (idx[k] === j) { k2 = keys[k]; }
+      }
+      if (k2 === key && g.path < canonical) { canonical = g.path; }
+    }
+    if (f.path === canonical) {
+      kept.push(f);
+    } else {
+      const h: HardSpec = { path: f.path, target: canonical };
+      hards.push(h);
+    }
+  }
+  res.tree.files = kept;
+}
+
+fn walkDir(res: WalkResult, abs: string, rel: string, keys: string[], idx: f64[]): void {
   const entries = fs.readdir(abs, { withFileTypes: true });
   for (const e of entries) {
     const childAbs: string = abs + "/" + e.name;
     const childRel: string = rel === "" ? e.name : rel + "/" + e.name;
     if (e.isDirectory) {
-      addEntry(res, childAbs, childRel);
-      walkDir(res, childAbs, childRel);
+      addEntry(res, childAbs, childRel, keys, idx);
+      walkDir(res, childAbs, childRel, keys, idx);
     } else {
-      addEntry(res, childAbs, childRel);
+      addEntry(res, childAbs, childRel, keys, idx);
     }
   }
 }
@@ -68,13 +111,17 @@ export fn collect(inputs: string[]): WalkResult {
   const files: FileSpec[] = [];
   const dirs: DirSpec[] = [];
   const links: LinkSpec[] = [];
-  const tree: TreeSpec = { files: files, dirs: dirs, links: links };
+  const hards: HardSpec[] = [];
+  const keys: string[] = [];
+  const idx: f64[] = [];
+  const tree: TreeSpec = { files: files, dirs: dirs, links: links, hard: hards };
   const res: WalkResult = { tree: tree, skipped: 0 };
   for (const input of inputs) {
     const root: string = storedRoot(input);
-    if (root !== "") { addEntry(res, input, root); }
+    if (root !== "") { addEntry(res, input, root, keys, idx); }
     const st = fs.lstat(input);
-    if (st.isDirectory) { walkDir(res, input, root); }
+    if (st.isDirectory) { walkDir(res, input, root, keys, idx); }
   }
+  linkDuplicates(res, keys, idx, hards);
   return res;
 }
