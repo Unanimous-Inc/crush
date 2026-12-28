@@ -156,8 +156,9 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   holds the archive in memory).
 * Worker threads: the tandem build is single-threaded and has no `-j`, so a
   block never codes in parallel (`-p` shows how far a single thread has got).
-* Hard links are stored as two ordinary files; ownership (uid/gid) is not
-  stored; a symlink's own mtime is not restored on extraction.
+* Hard links are records in the index and come back as links; ownership
+  (uid/gid) is stored for every entry and restored when the process may set
+  it. A symlink's own mtime is not restored on extraction.
 
 ## Measured
 
