@@ -81,6 +81,7 @@ import { compress, extract, list, verify } from "crush";
 | `links(blob: f64[]): LinkInfo[]` | `{ path, target, mtime, uid, gid }` for every symlink |
 | `hardLinks(blob: f64[]): HardInfo[]` | `{ path, target }` for every hard link: a second name for the file stored under `target` |
 | `verify(blob: f64[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
+| `checkArchive(blob: f64[]): Check` | `{ ok, files, blocks, fault }` without extracting: every block's CRC and length, each file's size against its blocks, the trailer; `fault` names the first bad entry (`block 3 (src/a.txt): crc mismatch`, `trailer: ...`, `index: ...`) |
 | `blocks(blob: f64[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
 | `kindName(kind: f64): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
 
@@ -127,6 +128,12 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   repeated blocks again, and `--level N` (1..9, default 3) sets the LZ parse
   effort: the chain depth and match length the search stops at, and from
   level 4 a lazy match. The library takes the same four in `Options`.
+* Integrity and streams: `crush t` checks the header, index, every block's CRC
+  and length, each file's size and the trailer, and names the first entry that
+  fails (`block 3 (src/a.txt): crc mismatch`). `-` is the standard input for
+  `a`, `x`, `l`, `t` and `z`, and `-o -` the standard output, so
+  `crush a - -o - | crush x - -o dir` works; a streamed archive holds one file
+  called `stdin`.
 * The command line reports on itself: `crush --version` prints the version,
   `crush info` the cpu, memory, engines and format, `--help` the usage; short
   flags combine (`-pf`), `-o` and `-i` take attached values (`-ofoo.cr`), and
