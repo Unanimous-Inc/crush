@@ -47,10 +47,12 @@ CRC-32C in the trailer.
 
 | field | type | meaning |
 |---|---|---|
-| index version | u8 | 1 |
+| index version | u8 | 2 (1 is read too: no ownership, no hard links) |
 | file count | varint | |
 | per file: path | string | varint length + UTF-8 bytes, relative, `/` separated |
 | mode | varint | permission bits |
+| uid | varint | owner id + 1; 0 means the archive does not say |
+| gid | varint | group id + 1; 0 means the archive does not say |
 | mtime seconds | varint | zigzag-encoded i64 since the Unix epoch |
 | mtime nanoseconds | varint | |
 | size | varint | original length in bytes |
@@ -63,9 +65,19 @@ CRC-32C in the trailer.
 | kind | u8 | as in the record |
 | target | varint | only when kind = 4 |
 | directory count | varint | |
-| per directory: path, mode, mtime seconds, mtime nanoseconds | as above | |
+| per directory: path, mode, uid, gid, mtime seconds, mtime nanoseconds | as above | |
 | symlink count | varint | |
-| per symlink: path, target, mtime seconds, mtime nanoseconds | strings as above | |
+| per symlink: path, target, uid, gid, mtime seconds, mtime nanoseconds | strings as above | |
+| hard link count | varint | |
+| per hard link: path, target | strings as above | |
+
+A hard link is a second name for a file stored under `target`; its bytes are
+not stored again. Extraction makes it with `link(2)` after the target is
+written, so the two names share one inode. Ownership is stored for every entry
+(uid and gid as a varint of the id plus one, so zero means "not stored") and
+restored on extraction: `chown` before `chmod`, because changing the owner
+clears the set-user-id and set-group-id bits, and `chown` failures (a process
+that may not give a file away) are ignored, as tar does.
 
 Files, directories and symlinks are sorted by (extension, path) so that similar
 content sits near itself and two runs over the same tree give the same index.
