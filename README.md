@@ -28,7 +28,7 @@ make test       # the CLI round trip and tree test, the library test, the rANS, 
 crush a <path>... [-o out.cr]    archive files and directories (default output: <path>.cr for one path, out.cr for several)
 crush x <archive.cr> [-o dir] [-i path]...   extract (with -i: only the matching files)
 crush l [-v] [-i path]... <archive.cr>        list what an archive holds (-v: each block's engine)
-crush t <archive.cr>             test an archive's integrity
+crush t <archive.cr>             test an archive's integrity, naming the first bad entry
 crush z <file> [-o out]          recompress the deflate streams in a gzip or zip (default output: <file>.crush)
 crush info                       show the machine and the engines
 crush --version                  print the version
@@ -45,6 +45,7 @@ Flags:
 | `-p`, `--progress` | with `a`: a progress line on stderr (rewritten on a terminal, one line every 5 s on a pipe) |
 | `-h`, `--help` | print the usage |
 | `--version` | print the version (`crush 0.2.0`) |
+| `-` | as a path: the standard input for `a`, `x`, `l`, `t`, `z`; `-o -` writes to the standard output |
 | `--` | the rest of the arguments are paths, even if they start with `-` |
 | `--engine NAME` | `auto` (default: the smaller of LZ and BWT per block), `lz`, `bwt` or `store` |
 | `--block-shift N` | log2 of the average block size, clamped to 16..28 (default 19) |
