@@ -12,6 +12,7 @@ test: build
 	sh tests/level.sh $(BIN)
 	sh tests/select.sh $(BIN)
 	sh tests/meta.sh $(BIN)
+	sh tests/stream.sh $(BIN)
 	sh tests/cli.sh $(BIN)
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
 	./bin/crush-test
