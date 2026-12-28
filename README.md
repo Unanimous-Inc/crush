@@ -13,6 +13,29 @@ against an independent Python port instead (see
 
 Version 0.2.0.
 
+## Install
+
+`crush` ships as a release binary: one tarball per platform (Linux x86-64,
+macOS on arm64 and on Intel), each holding a single `crush` file, with a
+`SHA256SUMS` file beside them. There is no Windows build.
+
+The installer picks the tarball for the machine and puts `crush` in
+`$CRUSH_PREFIX/bin` (`~/.local/bin` by default):
+
+```sh
+curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | sh
+```
+
+A named release, a system-wide prefix, or a private-repository token (the
+repository is private, so the download needs `GITHUB_TOKEN` set to a token that
+can read it):
+
+```sh
+curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | CRUSH_VERSION=0.2.0 sh
+curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | CRUSH_PREFIX=/usr/local sh
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | GITHUB_TOKEN=$GITHUB_TOKEN sh
+```
+
 ## Build and run
 
 A Tandem compiler built from main: this tree uses the `f64` type name and the
