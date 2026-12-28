@@ -8,9 +8,9 @@ trap 'rm -rf "$T"' EXIT
 cat src/rans.tdm > "$T/driver.tdm"
 cat >> "$T/driver.tdm" <<'TDM'
 fn main(): void {
-  const lits: number[] = [];
-  let x: number = 12345;
-  for (let i: number = 0; i < 20000; i++) {
+  const lits: f64[] = [];
+  let x: f64 = 12345;
+  for (let i: f64 = 0; i < 20000; i++) {
     x = (x * 1103515245 + 12345) % 2147483648;
     lits.push(Math.floor(x / 65536) % 97);
   }
