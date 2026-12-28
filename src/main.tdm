@@ -40,10 +40,12 @@ fn showInfo(): void {
   showVersion();
   const cpus = os.cpus();
   if (cpus.length > 0) {
-    println("cpu        " + cpus[0].model);
+    const m: string = String(cpus[0].model);
+    const nl: f64 = m.indexOf("\n");
+    println("cpu        " + (nl >= 0 ? m.slice(0, nl) : m));
   }
   println("cores      " + String(os.availableParallelism()));
-  println("memory     " + humanBytes(os.totalmem()) + " total, " + humanBytes(os.availableMemory()) + " available");
+  println("memory     " + humanBytes(os.totalmem()) + " total, " + humanBytes(os.freemem()) + " free");
   println("engines    store, lz, bwt (chosen per block by size)");
   println("format     crush container v1, crc-32c per block and over the whole archive");
   println("options    block shift 19 (average 512 KiB), LZ level 3, dedup on");
