@@ -1584,6 +1584,89 @@ export fn hardLinks(blob: f64[]): HardInfo[] {
   return out;
 }
 
+export interface Check {
+  ok: boolean;
+  files: f64;
+  blocks: f64;
+  fault: string;
+}
+
+// Check an archive without extracting it: the header and index checksums, every
+// block's length and CRC, each file's size against the blocks it names, and the
+// trailer's content length and CRC. Returns ok = false with fault naming the
+// first entry that fails: "block 3 (src/a.txt): ...", "file x: ...", "trailer:
+// ...", or "index: ..." when the index itself does not read.
+export fn checkArchive(blob: f64[]): Check {
+  crcInit();
+  const res: Check = { ok: true, files: 0, blocks: 0, fault: "" };
+  let a: Archive = new Archive();
+  try {
+    a = readArchive(blob);
+  } catch (e) {
+    res.ok = false;
+    res.fault = "index: " + String(e);
+    return res;
+  }
+  res.files = a.files.length;
+  res.blocks = a.blocks.length;
+  const owner: string[] = [];
+  for (let i: f64 = 0; i < a.blocks.length; i++) { owner.push(""); }
+  for (const f of a.files) {
+    for (const id of f.blocks) {
+      if (id >= 0 && id < owner.length && owner[id] === "") { owner[id] = f.path; }
+    }
+  }
+  let crc: f64 = 0xFFFFFFFF;
+  let len: f64 = 0;
+  for (let i: f64 = 0; i < a.blocks.length; i++) {
+    const r: Rec = a.blocks[i];
+    let raw: f64[] = [];
+    try {
+      raw = readBlock(blob, a, i);
+    } catch (e) {
+      res.ok = false;
+      res.fault = "block " + String(i) + " (" + owner[i] + "): " + String(e);
+      return res;
+    }
+    if (raw.length !== r.rawLen) {
+      res.ok = false;
+      res.fault = "block " + String(i) + " (" + owner[i] + "): " + String(raw.length) +
+                  " bytes where the record says " + String(r.rawLen);
+      return res;
+    }
+    const rec: Rec = parseRecord(blob, r.off, r.recLen);
+    if (crc32c(raw) !== rec.crc) {
+      res.ok = false;
+      res.fault = "block " + String(i) + " (" + owner[i] + "): crc mismatch";
+      return res;
+    }
+    crc = crcUpdate(crc, raw, 0, raw.length);
+    len = len + raw.length;
+  }
+  for (const f of a.files) {
+    let sz: f64 = 0;
+    for (const id of f.blocks) {
+      if (id >= 0 && id < a.blocks.length) { sz = sz + a.blocks[id].rawLen; }
+    }
+    if (sz !== f.size) {
+      res.ok = false;
+      res.fault = "file " + f.path + ": " + String(sz) + " bytes of blocks where the index says " + String(f.size);
+      return res;
+    }
+  }
+  if (len !== a.contentLen) {
+    res.ok = false;
+    res.fault = "trailer: content length " + String(len) + " where the trailer says " + String(a.contentLen);
+    return res;
+  }
+  if (((crc ^ 0xFFFFFFFF) >>> 0) !== a.contentCrc) {
+    res.ok = false;
+    res.fault = "trailer: content checksum does not match";
+    return res;
+  }
+  return res;
+}
+
 // Decode every block, check its CRC, and check the whole-content length and
 // CRC the trailer carries; throws on a damaged archive, returns true when the
 // whole archive checks out.
