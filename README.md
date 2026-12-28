@@ -71,19 +71,22 @@ import { compress, extract, list, verify } from "crush";
 | `compressTreeOpts(tree: TreeSpec, opts: Options): f64[]` | the same with `{ blockShift, engine, dedup, level }`; `compressFilesOpts` is the files-only form |
 | `compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, total: f64) => void): f64[]` | the same, calling `tick(codedBytes, totalBytes)` after every block; the archive is byte-identical |
 | `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
-| `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
-| `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
+| `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime, uid, gid }` for every file, checksums and sizes verified |
+| `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime, uid, gid }` for every file, without decoding a block |
 | `matches(path: string, filters: string[]): boolean` | whether a path matches a filter: the same path, or a folder prefix (`dir` or `dir/` matches `dir/a` and `dir/sub/b`, not `dir2/a`); `.` or `""` matches everything |
 | `listSelected(blob: f64[], filters: string[]): FileInfo[]` | the files matching the filters, without decoding a block |
 | `extractSelected(blob: f64[], filters: string[]): Entry[]` | the files matching the filters, decoding only their blocks |
-| `dirs(blob: f64[]): DirInfo[]` | `{ path, mode, mtime }` for every directory |
-| `links(blob: f64[]): LinkInfo[]` | `{ path, target, mtime }` for every symlink |
+| `dirs(blob: f64[]): DirInfo[]` | `{ path, mode, mtime, uid, gid }` for every directory |
+| `links(blob: f64[]): LinkInfo[]` | `{ path, target, mtime, uid, gid }` for every symlink |
+| `hardLinks(blob: f64[]): HardInfo[]` | `{ path, target }` for every hard link: a second name for the file stored under `target` |
 | `verify(blob: f64[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
 | `blocks(blob: f64[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
 | `kindName(kind: f64): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
 
 `mtime` is a double in seconds since the Unix epoch; `mode` is the permission
-bits (`st_mode & 0o7777`). `src/walk.tdm` is the directory walker the command
+bits (`st_mode & 0o7777`); `uid` and `gid` are -1 when the archive does not
+record them. A `FileSpec`, `DirSpec` or `LinkSpec` may carry `uid` and `gid`
+to store an owner, and `TreeSpec.hard` lists `{ path, target }` hard links. `src/walk.tdm` is the directory walker the command
 line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
 `TreeSpec` plus a count of skipped entries.
 
@@ -110,7 +113,9 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   match a block already stored; the table is shared by every file in the
   archive.
 * Multi-file archives: `crush a <path>...` walks files, directories and
-  symlinks (never following a link), stores paths, modes and mtimes, and
+  symlinks (never following a link), stores paths, modes, times and owners,
+  keeps a second name for one inode as a hard link (the bytes are stored
+  once), and
   sorts the index by (extension, path) so two runs over the same tree give
   the same archive. `crush x` recreates the directories, files, modes, times
   and symlinks, and refuses an entry whose path is absolute or has a `..`
