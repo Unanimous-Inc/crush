@@ -234,3 +234,17 @@ prefix followed by the slice) and `note.txt`; 10 of its 16 blocks are
 references, so the 3.15 MB tree is 235,051 bytes (13.4x) in 8.94 s. The same
 four files as separate archives with the fixed-cut build are 572,326 bytes
 (190,626 + 190,626 + 190,989 + 85), 2.43x larger.
+
+Selective extraction on the same four-file tree (a 235,118-byte archive),
+single-threaded, 3 reps, load 1.4-2.8 (user time is the median):
+
+| run | bytes written | user time |
+|---|---|---|
+| `crush x tree.cr -o dir` (whole archive) | 3,146,734 | 0.348 s |
+| `crush x tree.cr -o dir -i tree/a.txt` | 1,048,576 | 0.115 s |
+| `crush x tree.cr -o dir -i tree/sub` | 2,098,152 | 0.221 s |
+
+`-i` decodes only the blocks of the files it was asked for: one file comes out
+in a third of the time and the two-file folder in two thirds, and nothing else
+is written. `crush l -i tree/a.txt` lists one line in 2 ms without decoding a
+block.
