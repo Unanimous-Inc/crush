@@ -255,3 +255,19 @@ single-threaded, 3 reps, load 1.4-2.8 (user time is the median):
 in a third of the time and the two-file folder in two thirds, and nothing else
 is written. `crush l -i tree/a.txt` lists one line in 2 ms without decoding a
 block.
+
+LZ level (`--engine lz --level N`) on the same 1 MiB slice,
+single-threaded, 3 reps, load 3.9-10.4 (user time is the median; `bench/levels.sh`
+prints the size of every level):
+
+| level | archive | user time |
+|---|---|---|
+| 1 (8 links, nice 48) | 229,663 | 2.73 s |
+| 3 (default: 32 links, nice 96) | 218,376 | 3.16 s |
+| 6 (96 links, lazy) | 209,182 | 3.48 s |
+| 9 (256 links, lazy) | 207,864 | 4.84 s |
+
+Level 9 is 9.5% smaller than level 1 and 4.8% smaller than the default level 3
+at 1.5x the user time of the default; the lazy match is what most of the step
+from 3 to 4 buys, and each further level adds a few hundred bytes. Level 3
+gives the same parse the engine had before the flag existed.
