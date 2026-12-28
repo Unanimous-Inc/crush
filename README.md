@@ -15,6 +15,10 @@ Version 0.2.0.
 
 ## Build and run
 
+A Tandem compiler built from main: this tree uses the `f64` type name and the
+explicit receiver parameter (`self: C`) that main carries and v4.14 ships. The
+4.13.0 release binary predates both and cannot build it.
+
 ```sh
 make            # tandem build src/main.tdm -o bin/crush
 make test       # the CLI round trip and tree test, the library test, the rANS, BWT, splitter and deflate tests
@@ -52,21 +56,21 @@ import { compress, extract, list, verify } from "crush";
 
 | call | answers |
 |---|---|
-| `compress(data: number[], name: string): number[]` | a `.cr` archive holding one file called `name` |
-| `compressFiles(files: FileSpec[]): number[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
-| `compressTree(tree: TreeSpec): number[]` | one archive holding `{ files, dirs, links }` with modes and times |
-| `compressTreeOpts(tree: TreeSpec, opts: Options): number[]` | the same with `{ blockShift, engine, dedup }`; `compressFilesOpts` is the files-only form |
+| `compress(data: f64[], name: string): f64[]` | a `.cr` archive holding one file called `name` |
+| `compressFiles(files: FileSpec[]): f64[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
+| `compressTree(tree: TreeSpec): f64[]` | one archive holding `{ files, dirs, links }` with modes and times |
+| `compressTreeOpts(tree: TreeSpec, opts: Options): f64[]` | the same with `{ blockShift, engine, dedup }`; `compressFilesOpts` is the files-only form |
 | `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
-| `extract(blob: number[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
-| `list(blob: number[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
+| `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime }` for every file, checksums and sizes verified |
+| `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime }` for every file, without decoding a block |
 | `matches(path: string, filters: string[]): boolean` | whether a path matches a filter: the same path, or a folder prefix (`dir` or `dir/` matches `dir/a` and `dir/sub/b`, not `dir2/a`); `.` or `""` matches everything |
-| `listSelected(blob: number[], filters: string[]): FileInfo[]` | the files matching the filters, without decoding a block |
-| `extractSelected(blob: number[], filters: string[]): Entry[]` | the files matching the filters, decoding only their blocks |
-| `dirs(blob: number[]): DirInfo[]` | `{ path, mode, mtime }` for every directory |
-| `links(blob: number[]): LinkInfo[]` | `{ path, target, mtime }` for every symlink |
-| `verify(blob: number[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
-| `blocks(blob: number[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
-| `kindName(kind: number): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
+| `listSelected(blob: f64[], filters: string[]): FileInfo[]` | the files matching the filters, without decoding a block |
+| `extractSelected(blob: f64[], filters: string[]): Entry[]` | the files matching the filters, decoding only their blocks |
+| `dirs(blob: f64[]): DirInfo[]` | `{ path, mode, mtime }` for every directory |
+| `links(blob: f64[]): LinkInfo[]` | `{ path, target, mtime }` for every symlink |
+| `verify(blob: f64[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
+| `blocks(blob: f64[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
+| `kindName(kind: f64): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
 
 `mtime` is a double in seconds since the Unix epoch; `mode` is the permission
 bits (`st_mode & 0o7777`). `src/walk.tdm` is the directory walker the command

@@ -14,23 +14,23 @@
 import { bwtCompress, bwtDecompress } from "./bwt.tdm";
 import { splitter, boundary, Splitter } from "./cdc.tdm";
 
-const MAGIC: number[] = [0x43, 0x52, 0x55, 0x53, 0x48, 0x01];
-const TRAILER_MAGIC: number[] = [0x43, 0x52, 0x5A, 0x45];
-const KIND_STORED: number = 1;
-const KIND_LZ: number = 2;
-const KIND_BWT: number = 3;
-const KIND_REF: number = 4;
+const MAGIC: f64[] = [0x43, 0x52, 0x55, 0x53, 0x48, 0x01];
+const TRAILER_MAGIC: f64[] = [0x43, 0x52, 0x5A, 0x45];
+const KIND_STORED: f64 = 1;
+const KIND_LZ: f64 = 2;
+const KIND_BWT: f64 = 3;
+const KIND_REF: f64 = 4;
 
 // ------------------------------------------------------------------ CRC-32C
 
-let CRC_TABLE: number[] = [];
+let CRC_TABLE: f64[] = [];
 
 fn crcInit(): void {
   if (CRC_TABLE.length > 0) { return; }
-  const t: number[] = [];
-  for (let i: number = 0; i < 256; i++) {
-    let c: number = i;
-    for (let k: number = 0; k < 8; k++) {
+  const t: f64[] = [];
+  for (let i: f64 = 0; i < 256; i++) {
+    let c: f64 = i;
+    for (let k: f64 = 0; k < 8; k++) {
       if (c % 2 === 1) {
         c = (Math.floor(c / 2) ^ 0x82F63B78) >>> 0;
       } else {
@@ -42,24 +42,24 @@ fn crcInit(): void {
   CRC_TABLE = t;
 }
 
-fn crcUpdate(state: number, data: number[], from: number, to: number): number {
-  let s: number = state;
-  for (let i: number = from; i < to; i++) {
+fn crcUpdate(state: f64, data: f64[], from: f64, to: f64): f64 {
+  let s: f64 = state;
+  for (let i: f64 = from; i < to; i++) {
     s = (CRC_TABLE[(s ^ data[i]) & 0xFF] ^ (s >>> 8)) >>> 0;
   }
   return s;
 }
 
-fn crc32c(data: number[]): number {
+fn crc32c(data: f64[]): f64 {
   return (crcUpdate(0xFFFFFFFF, data, 0, data.length) ^ 0xFFFFFFFF) >>> 0;
 }
 
 // A second 32-bit hash beside the CRC, so a duplicate block has to match two
 // independent hashes and the same length. The multiplier keeps the product
 // under 2^53, where tandem's doubles are exact.
-fn hash32(data: number[]): number {
-  let h: number = 2166136261;
-  for (let i: number = 0; i < data.length; i++) {
+fn hash32(data: f64[]): f64 {
+  let h: f64 = 2166136261;
+  for (let i: f64 = 0; i < data.length; i++) {
     h = ((h ^ data[i]) * 65599) >>> 0;
   }
   return h;
@@ -67,8 +67,8 @@ fn hash32(data: number[]): number {
 
 // ------------------------------------------------------------------- varints
 
-fn putVarint(out: number[], v: number): void {
-  let x: number = v;
+fn putVarint(out: f64[], v: f64): void {
+  let x: f64 = v;
   while (x >= 128) {
     out.push((x % 128) + 128);
     x = Math.floor(x / 128);
@@ -77,32 +77,32 @@ fn putVarint(out: number[], v: number): void {
 }
 
 class Cursor {
-  buf: number[];
-  pos: number = 0;
-  constructor(b: number[]) { this.buf = b; }
-  u8(): number {
-    if (this.pos >= this.buf.length) { throw new Error("unexpected end of data"); }
-    const v: number = this.buf[this.pos];
-    this.pos = this.pos + 1;
+  buf: f64[];
+  pos: f64 = 0;
+  constructor(self: Cursor, b: f64[]) { self.buf = b; }
+  u8(self: Cursor): f64  {
+    if (self.pos >= self.buf.length) { throw new Error("unexpected end of data"); }
+    const v: f64 = self.buf[self.pos];
+    self.pos = self.pos + 1;
     return v;
   }
-  varint(): number {
-    let v: number = 0;
-    let shift: number = 1;
-    let b: number = this.u8();
+  varint(self: Cursor): f64  {
+    let v: f64 = 0;
+    let shift: f64 = 1;
+    let b: f64 = self.u8();
     v = v + (b % 128) * shift;
     while (b >= 128) {
       shift = shift * 128;
-      b = this.u8();
+      b = self.u8();
       v = v + (b % 128) * shift;
     }
     return v;
   }
-  u32(): number {
-    let v: number = 0;
-    let mul: number = 1;
-    for (let i: number = 0; i < 4; i++) {
-      v = v + this.u8() * mul;
+  u32(self: Cursor): f64  {
+    let v: f64 = 0;
+    let mul: f64 = 1;
+    for (let i: f64 = 0; i < 4; i++) {
+      v = v + self.u8() * mul;
       mul = mul * 256;
     }
     return v;
@@ -112,27 +112,27 @@ class Cursor {
 // The inverse of putStr: a varint length, then that many UTF-8 bytes decoded
 // back into code points.
 fn readStr(c: Cursor): string {
-  const n: number = c.varint();
+  const n: f64 = c.varint();
   let s: string = "";
-  let i: number = 0;
+  let i: f64 = 0;
   while (i < n) {
-    const b: number = c.u8();
+    const b: f64 = c.u8();
     i = i + 1;
     if (b < 0x80) {
       s = s + String.fromCodePoint(b);
     } else if (b < 0xE0 && i < n) {
-      const b2: number = c.u8();
+      const b2: f64 = c.u8();
       i = i + 1;
       s = s + String.fromCodePoint(((b & 0x1F) << 6) | (b2 & 0x3F));
     } else if (b < 0xF0 && i + 1 < n) {
-      const b2: number = c.u8();
-      const b3: number = c.u8();
+      const b2: f64 = c.u8();
+      const b3: f64 = c.u8();
       i = i + 2;
       s = s + String.fromCodePoint(((b & 0x0F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F));
     } else if (i + 2 < n) {
-      const b2: number = c.u8();
-      const b3: number = c.u8();
-      const b4: number = c.u8();
+      const b2: f64 = c.u8();
+      const b3: f64 = c.u8();
+      const b4: f64 = c.u8();
       i = i + 3;
       s = s + String.fromCodePoint(((b & 0x07) << 18) | ((b2 & 0x3F) << 12) | ((b3 & 0x3F) << 6) | (b4 & 0x3F));
     } else {
@@ -142,17 +142,17 @@ fn readStr(c: Cursor): string {
   return s;
 }
 
-fn putU32(out: number[], v: number): void {
-  let x: number = v;
-  for (let i: number = 0; i < 4; i++) {
+fn putU32(out: f64[], v: f64): void {
+  let x: f64 = v;
+  for (let i: f64 = 0; i < 4; i++) {
     out.push(x % 256);
     x = Math.floor(x / 256);
   }
 }
 
-fn putU64(out: number[], v: number): void {
-  let x: number = v;
-  for (let i: number = 0; i < 8; i++) {
+fn putU64(out: f64[], v: f64): void {
+  let x: f64 = v;
+  for (let i: f64 = 0; i < 8; i++) {
     out.push(x % 256);
     x = Math.floor(x / 256);
   }
@@ -161,10 +161,10 @@ fn putU64(out: number[], v: number): void {
 // A string is written as its UTF-8 bytes: varint length, then the bytes. A
 // path with a non-ASCII name must survive the round trip, so the code points
 // are encoded rather than cut to their low byte.
-fn putStr(out: number[], s: string): void {
-  const bytes: number[] = [];
-  for (let i: number = 0; i < s.length; i++) {
-    const cp: number = s.charCodeAt(i);
+fn putStr(out: f64[], s: string): void {
+  const bytes: f64[] = [];
+  for (let i: f64 = 0; i < s.length; i++) {
+    const cp: f64 = s.charCodeAt(i);
     if (cp < 0x80) {
       bytes.push(cp);
     } else if (cp < 0x800) {
@@ -182,65 +182,65 @@ fn putStr(out: number[], s: string): void {
     }
   }
   putVarint(out, bytes.length);
-  for (let k: number = 0; k < bytes.length; k++) { out.push(bytes[k]); }
+  for (let k: f64 = 0; k < bytes.length; k++) { out.push(bytes[k]); }
 }
 
 // --------------------------------------------------------------- range coder
 
-const PROB_BITS: number = 11;
-const PROB_TOTAL: number = 2048;
-const MOVE_BITS: number = 5;
-const TOP: number = 16777216;
+const PROB_BITS: f64 = 11;
+const PROB_TOTAL: f64 = 2048;
+const MOVE_BITS: f64 = 5;
+const TOP: f64 = 16777216;
 
 class Enc {
-  low: number = 0;
-  range: number = 4294967295;
-  cache: number = 0;
-  cacheSize: number = 1;
-  out: number[] = [];
+  low: f64 = 0;
+  range: f64 = 4294967295;
+  cache: f64 = 0;
+  cacheSize: f64 = 1;
+  out: f64[] = [];
 
-  bit(p: number[], i: number, bit: number): void {
-    const prob: number = p[i];
-    const bound: number = Math.floor(this.range / PROB_TOTAL) * prob;
+  bit(self: Enc, p: f64[], i: f64, bit: f64): void  {
+    const prob: f64 = p[i];
+    const bound: f64 = Math.floor(self.range / PROB_TOTAL) * prob;
     if (bit === 0) {
-      this.range = bound;
+      self.range = bound;
       p[i] = prob + Math.floor((PROB_TOTAL - prob) / 32);
     } else {
-      this.low = this.low + bound;
-      this.range = this.range - bound;
+      self.low = self.low + bound;
+      self.range = self.range - bound;
       p[i] = prob - Math.floor(prob / 32);
     }
-    while (this.range < TOP) {
-      this.range = this.range * 256;
-      this.shiftLow();
+    while (self.range < TOP) {
+      self.range = self.range * 256;
+      self.shiftLow();
     }
   }
 
-  shiftLow(): void {
-    const low32: number = this.low % 4294967296;
-    const carry: number = Math.floor(this.low / 4294967296);
+  shiftLow(self: Enc): void  {
+    const low32: f64 = self.low % 4294967296;
+    const carry: f64 = Math.floor(self.low / 4294967296);
     if (low32 < 4278190080 || carry !== 0) {
-      let temp: number = this.cache;
+      let temp: f64 = self.cache;
       while (true) {
-        this.out.push((temp + carry) % 256);
+        self.out.push((temp + carry) % 256);
         temp = 255;
-        this.cacheSize = this.cacheSize - 1;
-        if (this.cacheSize === 0) { break; }
+        self.cacheSize = self.cacheSize - 1;
+        if (self.cacheSize === 0) { break; }
       }
-      this.cache = Math.floor(low32 / 16777216) % 256;
+      self.cache = Math.floor(low32 / 16777216) % 256;
     }
-    this.cacheSize = this.cacheSize + 1;
-    this.low = (low32 * 256) % 4294967296;
+    self.cacheSize = self.cacheSize + 1;
+    self.low = (low32 * 256) % 4294967296;
   }
 
-  directBits(value: number, nbits: number): void {
-    for (let i: number = nbits - 1; i >= 0; i--) {
-      this.range = Math.floor(this.range / 2);
-      const b: number = Math.floor(value / Math.pow(2, i)) % 2;
-      if (b === 1) { this.low = this.low + this.range; }
-      while (this.range < TOP) {
-        this.range = this.range * 256;
-        this.shiftLow();
+  directBits(self: Enc, value: f64, nbits: f64): void  {
+    for (let i: f64 = nbits - 1; i >= 0; i--) {
+      self.range = Math.floor(self.range / 2);
+      const b: f64 = Math.floor(value / Math.pow(2, i)) % 2;
+      if (b === 1) { self.low = self.low + self.range; }
+      while (self.range < TOP) {
+        self.range = self.range * 256;
+        self.shiftLow();
       }
     }
   }
@@ -248,15 +248,15 @@ class Enc {
   // One call for a whole literal instead of nine: the eight tree bits and
   // their renormalisation run on locals here, because a call per bit was most
   // of the cost of compressing a byte.
-  litEnc(lit: number[], base: number, sym: number): void {
-    let m: number = 1;
-    let range: number = this.range;
-    let low: number = this.low;
-    for (let i: number = 7; i >= 0; i--) {
-      const idx: number = base + m;
-      const prob: number = lit[idx];
-      const bound: number = Math.floor(range / 2048) * prob;
-      const b: number = (sym >>> i) & 1;
+  litEnc(self: Enc, lit: f64[], base: f64, sym: f64): void  {
+    let m: f64 = 1;
+    let range: f64 = self.range;
+    let low: f64 = self.low;
+    for (let i: f64 = 7; i >= 0; i--) {
+      const idx: f64 = base + m;
+      const prob: f64 = lit[idx];
+      const bound: f64 = Math.floor(range / 2048) * prob;
+      const b: f64 = (sym >>> i) & 1;
       if (b === 0) {
         range = bound;
         lit[idx] = prob + Math.floor((2048 - prob) / 32);
@@ -267,57 +267,57 @@ class Enc {
       }
       while (range < 16777216) {
         range = range * 256;
-        this.range = range;
-        this.low = low;
-        this.shiftLow();
-        range = this.range;
-        low = this.low;
+        self.range = range;
+        self.low = low;
+        self.shiftLow();
+        range = self.range;
+        low = self.low;
       }
       m = m * 2 + b;
     }
-    this.range = range;
-    this.low = low;
+    self.range = range;
+    self.low = low;
   }
 
-  finish(): number[] {
-    for (let i: number = 0; i < 5; i++) { this.shiftLow(); }
-    return this.out;
+  finish(self: Enc): f64[]  {
+    for (let i: f64 = 0; i < 5; i++) { self.shiftLow(); }
+    return self.out;
   }
 }
 
 class Dec {
-  code: number = 0;
-  range: number = 4294967295;
-  buf: number[];
-  pos: number = 5;
-  constructor(b: number[]) {
-    this.buf = b;
-    for (let i: number = 0; i < 5 && i < b.length; i++) {
-      this.code = ((this.code * 256) + b[i]) % 4294967296;
+  code: f64 = 0;
+  range: f64 = 4294967295;
+  buf: f64[];
+  pos: f64 = 5;
+  constructor(self: Dec, b: f64[]) {
+    self.buf = b;
+    for (let i: f64 = 0; i < 5 && i < b.length; i++) {
+      self.code = ((self.code * 256) + b[i]) % 4294967296;
     }
   }
-  next(): number {
-    if (this.pos >= this.buf.length) { return 0; }
-    const v: number = this.buf[this.pos];
-    this.pos = this.pos + 1;
+  next(self: Dec): f64  {
+    if (self.pos >= self.buf.length) { return 0; }
+    const v: f64 = self.buf[self.pos];
+    self.pos = self.pos + 1;
     return v;
   }
-  bit(p: number[], i: number): number {
-    const prob: number = p[i];
-    const bound: number = Math.floor(this.range / PROB_TOTAL) * prob;
-    let b: number = 0;
-    if (this.code < bound) {
-      this.range = bound;
+  bit(self: Dec, p: f64[], i: f64): f64  {
+    const prob: f64 = p[i];
+    const bound: f64 = Math.floor(self.range / PROB_TOTAL) * prob;
+    let b: f64 = 0;
+    if (self.code < bound) {
+      self.range = bound;
       p[i] = prob + Math.floor((PROB_TOTAL - prob) / 32);
     } else {
-      this.code = this.code - bound;
-      this.range = this.range - bound;
+      self.code = self.code - bound;
+      self.range = self.range - bound;
       p[i] = prob - Math.floor(prob / 32);
       b = 1;
     }
-    while (this.range < TOP) {
-      this.range = this.range * 256;
-      this.code = ((this.code * 256) + this.next()) % 4294967296;
+    while (self.range < TOP) {
+      self.range = self.range * 256;
+      self.code = ((self.code * 256) + self.next()) % 4294967296;
     }
     return b;
   }
@@ -325,12 +325,12 @@ class Dec {
   // One call per literal on the way in as well: the is_match bit and, when it
   // says literal, the eight tree bits run on locals here. Returns the byte, or
   // -1 when the token is a match and the caller must read one.
-  litOrMatchDec(m: LzModel, stateIdx: number, litBase: number): number {
-    let code: number = this.code;
-    let range: number = this.range;
-    const prob: number = m.isMatch[stateIdx];
-    const bound: number = Math.floor(range / 2048) * prob;
-    let isMatch: number = 0;
+  litOrMatchDec(self: Dec, m: LzModel, stateIdx: f64, litBase: f64): f64  {
+    let code: f64 = self.code;
+    let range: f64 = self.range;
+    const prob: f64 = m.isMatch[stateIdx];
+    const bound: f64 = Math.floor(range / 2048) * prob;
+    let isMatch: f64 = 0;
     if (code < bound) {
       range = bound;
       m.isMatch[stateIdx] = prob + Math.floor((2048 - prob) / 32);
@@ -342,19 +342,19 @@ class Dec {
     }
     while (range < 16777216) {
       range = range * 256;
-      code = ((code * 256) + this.next()) % 4294967296;
+      code = ((code * 256) + self.next()) % 4294967296;
     }
     if (isMatch === 1) {
-      this.code = code;
-      this.range = range;
+      self.code = code;
+      self.range = range;
       return -1;
     }
-    let mt: number = 1;
-    for (let i: number = 0; i < 8; i++) {
-      const idx: number = litBase + mt;
-      const pr: number = m.lit[idx];
-      const bnd: number = Math.floor(range / 2048) * pr;
-      let b: number = 0;
+    let mt: f64 = 1;
+    for (let i: f64 = 0; i < 8; i++) {
+      const idx: f64 = litBase + mt;
+      const pr: f64 = m.lit[idx];
+      const bnd: f64 = Math.floor(range / 2048) * pr;
+      let b: f64 = 0;
       if (code < bnd) {
         range = bnd;
         m.lit[idx] = pr + Math.floor((2048 - pr) / 32);
@@ -366,28 +366,28 @@ class Dec {
       }
       while (range < 16777216) {
         range = range * 256;
-        code = ((code * 256) + this.next()) % 4294967296;
+        code = ((code * 256) + self.next()) % 4294967296;
       }
       mt = mt * 2 + b;
     }
-    this.code = code;
-    this.range = range;
+    self.code = code;
+    self.range = range;
     return mt - 256;
   }
 
-  directBits(nbits: number): number {
-    let v: number = 0;
-    for (let i: number = 0; i < nbits; i++) {
-      this.range = Math.floor(this.range / 2);
-      let b: number = 0;
-      if (this.code >= this.range) {
-        this.code = this.code - this.range;
+  directBits(self: Dec, nbits: f64): f64  {
+    let v: f64 = 0;
+    for (let i: f64 = 0; i < nbits; i++) {
+      self.range = Math.floor(self.range / 2);
+      let b: f64 = 0;
+      if (self.code >= self.range) {
+        self.code = self.code - self.range;
         b = 1;
       }
       v = v * 2 + b;
-      while (this.range < TOP) {
-        this.range = this.range * 256;
-        this.code = ((this.code * 256) + this.next()) % 4294967296;
+      while (self.range < TOP) {
+        self.range = self.range * 256;
+        self.code = ((self.code * 256) + self.next()) % 4294967296;
       }
     }
     return v;
@@ -396,96 +396,96 @@ class Dec {
 
 // ------------------------------------------------------------------- models
 
-const NUM_STATES: number = 12;
-const POS_STATES: number = 4;
-const LEN_SYMS: number = 273;
-const MAX_MATCH: number = 273;
+const NUM_STATES: f64 = 12;
+const POS_STATES: f64 = 4;
+const LEN_SYMS: f64 = 273;
+const MAX_MATCH: f64 = 273;
 
 class LzModel {
-  isMatch: number[] = [];
-  isRep: number[] = [];
-  isRep0: number[] = [];
-  isRep1: number[] = [];
-  isRep2: number[] = [];
-  lenChoice: number[] = [];
-  lenLow: number[] = [];
-  lenMid: number[] = [];
-  lenHigh: number[] = [];
-  rlenChoice: number[] = [];
-  rlenLow: number[] = [];
-  rlenMid: number[] = [];
-  rlenHigh: number[] = [];
-  lit: number[] = [];
-  posSlot: number[] = [];
-  specPos: number[] = [];
-  align: number[] = [];
-  constructor() {
-    this.isMatch = fill(NUM_STATES * POS_STATES, 1024);
-    this.isRep = fill(NUM_STATES, 1024);
-    this.isRep0 = fill(NUM_STATES, 1024);
-    this.isRep1 = fill(NUM_STATES, 1024);
-    this.isRep2 = fill(NUM_STATES, 1024);
-    this.lenChoice = [1024, 1024];
-    this.lenLow = fill(4 * 8, 1024);
-    this.lenMid = fill(4 * 8, 1024);
-    this.lenHigh = fill(256, 1024);
-    this.rlenChoice = [1024, 1024];
-    this.rlenLow = fill(8, 1024);
-    this.rlenMid = fill(8, 1024);
-    this.rlenHigh = fill(256, 1024);
-    this.lit = fill(16 * 256, 1024);
-    this.posSlot = fill(4 * 64, 1024);
-    this.specPos = fill(128, 1024);
-    this.align = fill(16, 1024);
+  isMatch: f64[] = [];
+  isRep: f64[] = [];
+  isRep0: f64[] = [];
+  isRep1: f64[] = [];
+  isRep2: f64[] = [];
+  lenChoice: f64[] = [];
+  lenLow: f64[] = [];
+  lenMid: f64[] = [];
+  lenHigh: f64[] = [];
+  rlenChoice: f64[] = [];
+  rlenLow: f64[] = [];
+  rlenMid: f64[] = [];
+  rlenHigh: f64[] = [];
+  lit: f64[] = [];
+  posSlot: f64[] = [];
+  specPos: f64[] = [];
+  align: f64[] = [];
+  constructor(self: LzModel) {
+    self.isMatch = fill(NUM_STATES * POS_STATES, 1024);
+    self.isRep = fill(NUM_STATES, 1024);
+    self.isRep0 = fill(NUM_STATES, 1024);
+    self.isRep1 = fill(NUM_STATES, 1024);
+    self.isRep2 = fill(NUM_STATES, 1024);
+    self.lenChoice = [1024, 1024];
+    self.lenLow = fill(4 * 8, 1024);
+    self.lenMid = fill(4 * 8, 1024);
+    self.lenHigh = fill(256, 1024);
+    self.rlenChoice = [1024, 1024];
+    self.rlenLow = fill(8, 1024);
+    self.rlenMid = fill(8, 1024);
+    self.rlenHigh = fill(256, 1024);
+    self.lit = fill(16 * 256, 1024);
+    self.posSlot = fill(4 * 64, 1024);
+    self.specPos = fill(128, 1024);
+    self.align = fill(16, 1024);
   }
 }
 
-fn fill(n: number, v: number): number[] {
-  const a: number[] = [];
-  for (let i: number = 0; i < n; i++) { a.push(v); }
+fn fill(n: f64, v: f64): f64[] {
+  const a: f64[] = [];
+  for (let i: f64 = 0; i < n; i++) { a.push(v); }
   return a;
 }
 
-fn encTree(e: Enc, p: number[], base: number, sym: number, nbits: number): void {
-  let m: number = 1;
-  for (let i: number = nbits - 1; i >= 0; i--) {
-    const b: number = (sym >>> i) & 1;
+fn encTree(e: Enc, p: f64[], base: f64, sym: f64, nbits: f64): void {
+  let m: f64 = 1;
+  for (let i: f64 = nbits - 1; i >= 0; i--) {
+    const b: f64 = (sym >>> i) & 1;
     e.bit(p, base + m, b);
     m = m * 2 + b;
   }
 }
 
-fn decTree(d: Dec, p: number[], base: number, nbits: number): number {
-  let m: number = 1;
-  for (let i: number = 0; i < nbits; i++) {
-    const b: number = d.bit(p, base + m);
+fn decTree(d: Dec, p: f64[], base: f64, nbits: f64): f64 {
+  let m: f64 = 1;
+  for (let i: f64 = 0; i < nbits; i++) {
+    const b: f64 = d.bit(p, base + m);
     m = m * 2 + b;
   }
   return m - (1 << nbits);
 }
 
-fn encRev(e: Enc, p: number[], base: number, sym: number, nbits: number): void {
-  let m: number = 1;
-  for (let i: number = 0; i < nbits; i++) {
-    const b: number = (sym >>> i) & 1;
+fn encRev(e: Enc, p: f64[], base: f64, sym: f64, nbits: f64): void {
+  let m: f64 = 1;
+  for (let i: f64 = 0; i < nbits; i++) {
+    const b: f64 = (sym >>> i) & 1;
     e.bit(p, base + m, b);
     m = m * 2 + b;
   }
 }
 
-fn decRev(d: Dec, p: number[], base: number, nbits: number): number {
-  let m: number = 1;
-  let sym: number = 0;
-  for (let i: number = 0; i < nbits; i++) {
-    const b: number = d.bit(p, base + m);
+fn decRev(d: Dec, p: f64[], base: f64, nbits: f64): f64 {
+  let m: f64 = 1;
+  let sym: f64 = 0;
+  for (let i: f64 = 0; i < nbits; i++) {
+    const b: f64 = d.bit(p, base + m);
     m = m * 2 + b;
     sym = sym + (b << i);
   }
   return sym;
 }
 
-fn encLen(e: Enc, choice: number[], low: number[], mid: number[], high: number[], posBase: number, len: number): void {
-  let v: number = len - 2;
+fn encLen(e: Enc, choice: f64[], low: f64[], mid: f64[], high: f64[], posBase: f64, len: f64): void {
+  let v: f64 = len - 2;
   if (v < 8) {
     e.bit(choice, 0, 0);
     encTree(e, low, posBase * 8, v, 3);
@@ -503,7 +503,7 @@ fn encLen(e: Enc, choice: number[], low: number[], mid: number[], high: number[]
   encTree(e, high, 0, v, 8);
 }
 
-fn decLen(d: Dec, choice: number[], low: number[], mid: number[], high: number[], posBase: number): number {
+fn decLen(d: Dec, choice: f64[], low: f64[], mid: f64[], high: f64[], posBase: f64): f64 {
   if (d.bit(choice, 0) === 0) {
     return 2 + decTree(d, low, posBase * 8, 3);
   }
@@ -513,22 +513,22 @@ fn decLen(d: Dec, choice: number[], low: number[], mid: number[], high: number[]
   return 18 + decTree(d, high, 0, 8);
 }
 
-fn posSlotOf(dist: number): number {
+fn posSlotOf(dist: f64): f64 {
   if (dist < 4) { return dist; }
-  let n: number = 0;
-  let v: number = dist;
+  let n: f64 = 0;
+  let v: f64 = dist;
   while (v >= 2) { v = Math.floor(v / 2); n = n + 1; }
   return n * 2 + Math.floor(dist / Math.pow(2, n - 1)) % 2;
 }
 
-fn encDist(e: Enc, m: LzModel, dist: number, len: number): void {
-  const slot: number = posSlotOf(dist);
-  const ls: number = Math.min(len - 2, 3);
+fn encDist(e: Enc, m: LzModel, dist: f64, len: f64): void {
+  const slot: f64 = posSlotOf(dist);
+  const ls: f64 = Math.min(len - 2, 3);
   encTree(e, m.posSlot, ls * 64, slot, 6);
   if (slot < 4) { return; }
-  const footer: number = Math.floor(slot / 2) - 1;
-  const base: number = (2 + (slot % 2)) * Math.pow(2, footer);
-  const reduced: number = dist - base;
+  const footer: f64 = Math.floor(slot / 2) - 1;
+  const base: f64 = (2 + (slot % 2)) * Math.pow(2, footer);
+  const reduced: f64 = dist - base;
   if (slot < 14) {
     encRev(e, m.specPos, base - slot, reduced, footer);
   } else {
@@ -537,106 +537,106 @@ fn encDist(e: Enc, m: LzModel, dist: number, len: number): void {
   }
 }
 
-fn decDist(d: Dec, m: LzModel, len: number): number {
-  const ls: number = Math.min(len - 2, 3);
-  const slot: number = decTree(d, m.posSlot, ls * 64, 6);
+fn decDist(d: Dec, m: LzModel, len: f64): f64 {
+  const ls: f64 = Math.min(len - 2, 3);
+  const slot: f64 = decTree(d, m.posSlot, ls * 64, 6);
   if (slot < 4) { return slot; }
-  const footer: number = Math.floor(slot / 2) - 1;
-  const base: number = (2 + (slot % 2)) * Math.pow(2, footer);
-  let reduced: number = 0;
+  const footer: f64 = Math.floor(slot / 2) - 1;
+  const base: f64 = (2 + (slot % 2)) * Math.pow(2, footer);
+  let reduced: f64 = 0;
   if (slot < 14) {
     reduced = decRev(d, m.specPos, base - slot, footer);
   } else {
-    const high: number = d.directBits(footer - 4);
-    const low: number = decRev(d, m.align, 0, 4);
+    const high: f64 = d.directBits(footer - 4);
+    const low: f64 = decRev(d, m.align, 0, 4);
     reduced = high * 16 + low;
   }
   return base + reduced;
 }
 
-fn stateLit(s: number): number {
+fn stateLit(s: f64): f64 {
   if (s < 4) { return 0; }
   if (s < 10) { return s - 3; }
   return s - 6;
 }
 
-fn stateMatch(s: number): number { return s < 7 ? 7 : 10; }
-fn stateRep(s: number): number { return s < 7 ? 8 : 11; }
+fn stateMatch(s: f64): f64 { return s < 7 ? 7 : 10; }
+fn stateRep(s: f64): f64 { return s < 7 ? 8 : 11; }
 
 // -------------------------------------------------------------- LZ engine
 
-fn lzCompress(data: number[]): number[] {
-  const n: number = data.length;
-  const HB: number = 1 << 17;
-  const head: number[] = fill(HB, -1);
-  const prev: number[] = fill(n + 1, -1);
+fn lzCompress(data: f64[]): f64[] {
+  const n: f64 = data.length;
+  const HB: f64 = 1 << 17;
+  const head: f64[] = fill(HB, -1);
+  const prev: f64[] = fill(n + 1, -1);
   const e: Enc = new Enc();
   const m: LzModel = new LzModel();
-  let reps: number[] = [1, 1, 1, 1];
-  let state: number = 0;
-  let ins: number = 0;
-  let p: number = 0;
+  let reps: f64[] = [1, 1, 1, 1];
+  let state: f64 = 0;
+  let ins: f64 = 0;
+  let p: f64 = 0;
 
-  const hashAt = (i: number): number => {
+  const hashAt = (i: f64): f64 => {
     if (i + 4 > n) { return 0; }
-    let h: number = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24);
+    let h: f64 = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24);
     h = Math.imul(h, 2654435761) >>> 0;
     return (h >>> 9) & (HB - 1);
   };
-  const insertUpto = (target: number): void => {
+  const insertUpto = (target: f64): void => {
     while (ins < target && ins + 4 <= n) {
-      const h: number = hashAt(ins);
+      const h: f64 = hashAt(ins);
       prev[ins] = head[h];
       head[h] = ins;
       ins = ins + 1;
     }
   };
-  const matchLen = (a: number, b: number, limit: number): number => {
-    let l: number = 0;
+  const matchLen = (a: f64, b: f64, limit: f64): f64 => {
+    let l: f64 = 0;
     while (l < limit && data[a + l] === data[b + l]) { l = l + 1; }
     return l;
   };
 
   while (p < n) {
     insertUpto(p);
-    const limit: number = Math.min(n - p, MAX_MATCH);
-    let blen: number = 0;
-    let bdist: number = 0;
+    const limit: f64 = Math.min(n - p, MAX_MATCH);
+    let blen: f64 = 0;
+    let bdist: f64 = 0;
     if (limit >= 2) {
-      for (let i: number = 0; i < 4; i++) {
-        const d: number = reps[i];
+      for (let i: f64 = 0; i < 4; i++) {
+        const d: f64 = reps[i];
         if (d > 0 && d <= p) {
-          const l: number = matchLen(p, p - d, limit);
+          const l: f64 = matchLen(p, p - d, limit);
           if (l >= 2 && l > blen) { blen = l; bdist = d; }
         }
       }
     }
     if (limit >= 3) {
-      let q: number = head[hashAt(p)];
-      let steps: number = 0;
+      let q: f64 = head[hashAt(p)];
+      let steps: f64 = 0;
       while (q >= 0 && steps < 32) {
         if (q >= p) { break; }
-        const l: number = matchLen(p, q, limit);
+        const l: f64 = matchLen(p, q, limit);
         if (l > blen) { blen = l; bdist = p - q; }
         steps = steps + 1;
         if (blen >= 96) { break; }
-        const nx: number = prev[q];
+        const nx: f64 = prev[q];
         if (nx < 0 || nx >= q) { break; }
         q = nx;
       }
     }
-    const posState: number = p % POS_STATES;
+    const posState: f64 = p % POS_STATES;
     if (blen < 2) {
       e.bit(m.isMatch, state * POS_STATES + posState, 0);
-      const ctx: number = p === 0 ? 0 : (data[p - 1] >>> 4);
+      const ctx: f64 = p === 0 ? 0 : (data[p - 1] >>> 4);
       e.litEnc(m.lit, ctx * 256, data[p]);
       state = stateLit(state);
       p = p + 1;
       continue;
     }
     e.bit(m.isMatch, state * POS_STATES + posState, 1);
-    let repIdx: number = -1;
-    for (let i: number = 0; i < 4; i++) {
+    let repIdx: f64 = -1;
+    for (let i: f64 = 0; i < 4; i++) {
       if (reps[i] === bdist) { repIdx = i; }
     }
     if (repIdx >= 0) {
@@ -653,8 +653,8 @@ fn lzCompress(data: number[]): number[] {
         }
       }
       encLen(e, m.rlenChoice, m.rlenLow, m.rlenMid, m.rlenHigh, 0, blen);
-      const v: number = reps[repIdx];
-      for (let j: number = repIdx; j > 0; j--) { reps[j] = reps[j - 1]; }
+      const v: f64 = reps[repIdx];
+      for (let j: f64 = repIdx; j > 0; j--) { reps[j] = reps[j - 1]; }
       reps[0] = v;
       state = stateRep(state);
     } else {
@@ -673,26 +673,26 @@ fn lzCompress(data: number[]): number[] {
   return e.finish();
 }
 
-fn lzDecompress(src: number[], rawLen: number): number[] {
+fn lzDecompress(src: f64[], rawLen: f64): f64[] {
   const d: Dec = new Dec(src);
   const m: LzModel = new LzModel();
-  let reps: number[] = [1, 1, 1, 1];
-  let state: number = 0;
-  const out: number[] = [];
+  let reps: f64[] = [1, 1, 1, 1];
+  let state: f64 = 0;
+  const out: f64[] = [];
   while (out.length < rawLen) {
-    const p: number = out.length;
-    const posState: number = p % POS_STATES;
-    const ctx: number = p === 0 ? 0 : (out[p - 1] >>> 4);
-    const litByte: number = d.litOrMatchDec(m, state * POS_STATES + posState, ctx * 256);
+    const p: f64 = out.length;
+    const posState: f64 = p % POS_STATES;
+    const ctx: f64 = p === 0 ? 0 : (out[p - 1] >>> 4);
+    const litByte: f64 = d.litOrMatchDec(m, state * POS_STATES + posState, ctx * 256);
     if (litByte >= 0) {
       out.push(litByte);
       state = stateLit(state);
       continue;
     }
-    let len: number = 0;
-    let dist: number = 0;
+    let len: f64 = 0;
+    let dist: f64 = 0;
     if (d.bit(m.isRep, state) === 1) {
-      let i: number = 0;
+      let i: f64 = 0;
       if (d.bit(m.isRep0, state) === 1) {
         if (d.bit(m.isRep1, state) === 1) {
           i = d.bit(m.isRep2, state) === 0 ? 2 : 3;
@@ -702,8 +702,8 @@ fn lzDecompress(src: number[], rawLen: number): number[] {
       }
       len = decLen(d, m.rlenChoice, m.rlenLow, m.rlenMid, m.rlenHigh, 0);
       dist = reps[i];
-      const v: number = reps[i];
-      for (let j: number = i; j > 0; j--) { reps[j] = reps[j - 1]; }
+      const v: f64 = reps[i];
+      for (let j: f64 = i; j > 0; j--) { reps[j] = reps[j - 1]; }
       reps[0] = v;
       state = stateRep(state);
     } else {
@@ -718,8 +718,8 @@ fn lzDecompress(src: number[], rawLen: number): number[] {
     if (dist <= 0 || dist > p || len < 2) {
       throw new Error("corrupt LZ match");
     }
-    const start: number = p - dist;
-    let k: number = 0;
+    const start: f64 = p - dist;
+    let k: f64 = 0;
     while (k < len && out.length < rawLen) {
       out.push(out[start + k]);
       k = k + 1;
@@ -734,22 +734,22 @@ fn lzDecompress(src: number[], rawLen: number): number[] {
 // chooser (ENGINE_AUTO) runs both engines and keeps the smaller payload; a
 // named engine runs only itself. A block that does not shrink under the
 // chosen engine is stored, so an archive is never larger than its content.
-fn compressBlock(data: number[], engine: number): number[] {
+fn compressBlock(data: f64[], engine: f64): f64[] {
   if (engine === ENGINE_STORE || data.length < 64) {
     return [KIND_STORED].concat(data);
   }
   if (engine === ENGINE_LZ) {
-    const lz: number[] = lzCompress(data);
+    const lz: f64[] = lzCompress(data);
     if (lz.length < data.length) { return [KIND_LZ].concat(lz); }
     return [KIND_STORED].concat(data);
   }
   if (engine === ENGINE_BWT) {
-    const bwt: number[] = bwtCompress(data);
+    const bwt: f64[] = bwtCompress(data);
     if (bwt.length < data.length) { return [KIND_BWT].concat(bwt); }
     return [KIND_STORED].concat(data);
   }
-  const lz: number[] = lzCompress(data);
-  const bwt: number[] = bwtCompress(data);
+  const lz: f64[] = lzCompress(data);
+  const bwt: f64[] = bwtCompress(data);
   if (bwt.length < lz.length) {
     if (bwt.length < data.length) { return [KIND_BWT].concat(bwt); }
     return [KIND_STORED].concat(data);
@@ -758,7 +758,7 @@ fn compressBlock(data: number[], engine: number): number[] {
   return [KIND_STORED].concat(data);
 }
 
-fn decompressBlock(kind: number, payload: number[], rawLen: number): number[] {
+fn decompressBlock(kind: f64, payload: f64[], rawLen: f64): f64[] {
   if (kind === KIND_STORED) {
     if (payload.length !== rawLen) { throw new Error("stored block length disagrees"); }
     return payload;
@@ -775,14 +775,14 @@ fn decompressBlock(kind: number, payload: number[], rawLen: number): number[] {
 // ---------------------------------------------------------------- options
 
 // Engine ids as the records use them; 0 is the chooser.
-export const ENGINE_AUTO: number = 0;
-export const ENGINE_STORE: number = 1;
-export const ENGINE_LZ: number = 2;
-export const ENGINE_BWT: number = 3;
+export const ENGINE_AUTO: f64 = 0;
+export const ENGINE_STORE: f64 = 1;
+export const ENGINE_LZ: f64 = 2;
+export const ENGINE_BWT: f64 = 3;
 
 export interface Options {
-  blockShift: number;
-  engine: number;
+  blockShift: f64;
+  engine: f64;
   dedup: boolean;
 }
 
@@ -797,35 +797,35 @@ export fn defaultOptions(): Options {
 // ---------------------------------------------------------------- container
 
 class Rec {
-  kind: number = 0;
-  off: number = 0;
-  recLen: number = 0;
-  rawLen: number = 0;
-  crc: number = 0;
-  target: number = 0;
+  kind: f64 = 0;
+  off: f64 = 0;
+  recLen: f64 = 0;
+  rawLen: f64 = 0;
+  crc: f64 = 0;
+  target: f64 = 0;
 }
 
 class FileEnt {
   path: string = "";
-  size: number = 0;
-  mode: number = 0;
-  secs: number = 0;
-  nanos: number = 0;
-  blocks: number[] = [];
+  size: f64 = 0;
+  mode: f64 = 0;
+  secs: f64 = 0;
+  nanos: f64 = 0;
+  blocks: f64[] = [];
 }
 
 class DirEnt {
   path: string = "";
-  mode: number = 0;
-  secs: number = 0;
-  nanos: number = 0;
+  mode: f64 = 0;
+  secs: f64 = 0;
+  nanos: f64 = 0;
 }
 
 class LinkEnt {
   path: string = "";
   target: string = "";
-  secs: number = 0;
-  nanos: number = 0;
+  secs: f64 = 0;
+  nanos: f64 = 0;
 }
 
 class Archive {
@@ -833,9 +833,9 @@ class Archive {
   dirs: DirEnt[] = [];
   links: LinkEnt[] = [];
   blocks: Rec[] = [];
-  contentLen: number = 0;
-  contentCrc: number = 0;
-  archiveLen: number = 0;
+  contentLen: f64 = 0;
+  contentCrc: f64 = 0;
+  archiveLen: f64 = 0;
 }
 
 // The deduplicator's table: a block is a duplicate when its CRC-32C, its
@@ -844,66 +844,66 @@ class Archive {
 // a false duplicate negligible. The ids are block ids, not table positions:
 // a reference block takes an id without taking a table slot.
 class Seen {
-  crc: number[] = [];
-  hash: number[] = [];
-  len: number[] = [];
-  id: number[] = [];
+  crc: f64[] = [];
+  hash: f64[] = [];
+  len: f64[] = [];
+  id: f64[] = [];
 }
 
 class Builder {
-  out: number[] = [];
+  out: f64[] = [];
   files: FileEnt[] = [];
   dirs: DirEnt[] = [];
   links: LinkEnt[] = [];
   blocks: Rec[] = [];
   seen: Seen = new Seen();
   opts: Options = { blockShift: 19, engine: 0, dedup: true };
-  contentCrc: number = 0xFFFFFFFF;
-  contentLen: number = 0;
+  contentCrc: f64 = 0xFFFFFFFF;
+  contentLen: f64 = 0;
 }
 
-fn findDup(s: Seen, crc: number, hash: number, len: number): number {
-  for (let i: number = 0; i < s.crc.length; i++) {
+fn findDup(s: Seen, crc: f64, hash: f64, len: f64): f64 {
+  for (let i: f64 = 0; i < s.crc.length; i++) {
     if (s.crc[i] === crc && s.hash[i] === hash && s.len[i] === len) { return s.id[i]; }
   }
   return -1;
 }
 
-fn makeRecord(kind: number, rawLen: number, crc: number, target: number, payload: number[]): number[] {
-  const out: number[] = [kind];
+fn makeRecord(kind: f64, rawLen: f64, crc: f64, target: f64, payload: f64[]): f64[] {
+  const out: f64[] = [kind];
   putVarint(out, rawLen);
   putVarint(out, payload.length);
   putU32(out, crc);
   if (kind === KIND_REF) { putVarint(out, target); }
-  for (let i: number = 0; i < payload.length; i++) { out.push(payload[i]); }
+  for (let i: f64 = 0; i < payload.length; i++) { out.push(payload[i]); }
   return out;
 }
 
-fn parseRecord(buf: number[], at: number, len: number): Rec {
+fn parseRecord(buf: f64[], at: f64, len: f64): Rec {
   const c: Cursor = new Cursor(buf.slice(at, at + len));
   const r: Rec = new Rec();
   r.kind = c.u8();
   r.rawLen = c.varint();
-  const encLen: number = c.varint();
+  const encLen: f64 = c.varint();
   r.crc = c.u32();
   if (r.kind === KIND_REF) { r.target = c.varint(); }
   r.recLen = encLen;
   return r;
 }
 
-fn recordPayload(buf: number[], at: number, len: number): number[] {
+fn recordPayload(buf: f64[], at: f64, len: f64): f64[] {
   const c: Cursor = new Cursor(buf.slice(at, at + len));
   c.u8();
   c.varint();
-  const encLen: number = c.varint();
+  const encLen: f64 = c.varint();
   c.u32();
   if (buf[at] === KIND_REF) { c.varint(); }
-  const out: number[] = [];
-  for (let i: number = 0; i < encLen; i++) { out.push(c.u8()); }
+  const out: f64[] = [];
+  for (let i: f64 = 0; i < encLen; i++) { out.push(c.u8()); }
   return out;
 }
 
-fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, nanos: number): void {
+fn addFile(b: Builder, data: f64[], rel: string, mode: f64, secs: f64, nanos: f64): void {
   const fe: FileEnt = new FileEnt();
   fe.path = rel;
   fe.size = data.length;
@@ -911,17 +911,17 @@ fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, 
   fe.secs = secs;
   fe.nanos = nanos;
   const sp: Splitter = splitter(b.opts.blockShift);
-  let start: number = 0;
+  let start: f64 = 0;
   while (start < data.length) {
-    const end: number = boundary(data, start, data.length, sp);
-    const raw: number[] = data.slice(start, end);
-    const crc: number = crc32c(raw);
-    const fp: number = hash32(raw);
+    const end: f64 = boundary(data, start, data.length, sp);
+    const raw: f64[] = data.slice(start, end);
+    const crc: f64 = crc32c(raw);
+    const fp: f64 = hash32(raw);
     b.contentCrc = crcUpdate(b.contentCrc, raw, 0, raw.length);
     b.contentLen = b.contentLen + raw.length;
-    let dup: number = -1;
+    let dup: f64 = -1;
     if (b.opts.dedup) { dup = findDup(b.seen, crc, fp, raw.length); }
-    const id: number = b.blocks.length;
+    const id: f64 = b.blocks.length;
     const rec: Rec = new Rec();
     rec.off = b.out.length;
     rec.rawLen = raw.length;
@@ -929,16 +929,16 @@ fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, 
     if (dup >= 0) {
       rec.kind = KIND_REF;
       rec.target = dup;
-      const bytes: number[] = makeRecord(KIND_REF, raw.length, crc, dup, []);
+      const bytes: f64[] = makeRecord(KIND_REF, raw.length, crc, dup, []);
       rec.recLen = bytes.length;
-      for (let i: number = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
+      for (let i: f64 = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
     } else {
-      const coded: number[] = compressBlock(raw, b.opts.engine);
+      const coded: f64[] = compressBlock(raw, b.opts.engine);
       rec.kind = coded[0];
-      const payload: number[] = coded.slice(1);
-      const bytes: number[] = makeRecord(rec.kind, raw.length, crc, 0, payload);
+      const payload: f64[] = coded.slice(1);
+      const bytes: f64[] = makeRecord(rec.kind, raw.length, crc, 0, payload);
       rec.recLen = bytes.length;
-      for (let i: number = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
+      for (let i: f64 = 0; i < bytes.length; i++) { b.out.push(bytes[i]); }
       if (b.opts.dedup) {
         b.seen.crc.push(crc);
         b.seen.hash.push(fp);
@@ -955,18 +955,18 @@ fn addFile(b: Builder, data: number[], rel: string, mode: number, secs: number, 
 
 // Signed integers in the index (a block id delta, an mtime in seconds) are
 // zigzagged so that a small step either way stays one varint byte.
-fn zigzag(v: number): number {
+fn zigzag(v: f64): f64 {
   if (v >= 0) { return v * 2; }
   return -v * 2 - 1;
 }
 
-fn unzigzag(u: number): number {
+fn unzigzag(u: f64): f64 {
   if (u % 2 === 0) { return u / 2; }
   return -(u + 1) / 2;
 }
 
-fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[]): number[] {
-  const out: number[] = [1];
+fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[]): f64[] {
+  const out: f64[] = [1];
   putVarint(out, files.length);
   for (const f of files) {
     putStr(out, f.path);
@@ -975,14 +975,14 @@ fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[])
     putVarint(out, f.nanos);
     putVarint(out, f.size);
     putVarint(out, f.blocks.length);
-    let prev: number = 0;
+    let prev: f64 = 0;
     for (const b of f.blocks) {
       putVarint(out, zigzag(b - prev));
       prev = b;
     }
   }
   putVarint(out, blocks.length);
-  let prevOff: number = 0;
+  let prevOff: f64 = 0;
   for (const b of blocks) {
     putVarint(out, b.off - prevOff);
     putVarint(out, b.recLen);
@@ -1008,72 +1008,72 @@ fn buildIndex(files: FileEnt[], blocks: Rec[], dirs: DirEnt[], links: LinkEnt[])
   return out;
 }
 
-fn readArchive(buf: number[]): Archive {
+fn readArchive(buf: f64[]): Archive {
   const a: Archive = new Archive();
   a.archiveLen = buf.length;
-  const tAt: number = buf.length - 32;
+  const tAt: f64 = buf.length - 32;
   if (tAt < 12) { throw new Error("not a crush archive: too short"); }
-  for (let i: number = 0; i < 4; i++) {
+  for (let i: f64 = 0; i < 4; i++) {
     if (buf[tAt + i] !== TRAILER_MAGIC[i]) { throw new Error("not a crush archive: no trailer"); }
   }
-  let indexOff: number = 0;
-  let mul: number = 1;
-  for (let i: number = 0; i < 8; i++) {
+  let indexOff: f64 = 0;
+  let mul: f64 = 1;
+  for (let i: f64 = 0; i < 8; i++) {
     indexOff = indexOff + buf[tAt + 4 + i] * mul;
     mul = mul * 256;
   }
-  let indexLen: number = 0;
+  let indexLen: f64 = 0;
   mul = 1;
-  for (let i: number = 0; i < 4; i++) {
+  for (let i: f64 = 0; i < 4; i++) {
     indexLen = indexLen + buf[tAt + 12 + i] * mul;
     mul = mul * 256;
   }
-  let indexCrc: number = 0;
+  let indexCrc: f64 = 0;
   mul = 1;
-  for (let i: number = 0; i < 4; i++) {
+  for (let i: f64 = 0; i < 4; i++) {
     indexCrc = indexCrc + buf[tAt + 16 + i] * mul;
     mul = mul * 256;
   }
-  let cl: number = 0;
+  let cl: f64 = 0;
   mul = 1;
-  for (let i: number = 0; i < 8; i++) {
+  for (let i: f64 = 0; i < 8; i++) {
     cl = cl + buf[tAt + 20 + i] * mul;
     mul = mul * 256;
   }
   a.contentLen = cl;
-  let cc: number = 0;
+  let cc: f64 = 0;
   mul = 1;
-  for (let i: number = 0; i < 4; i++) {
+  for (let i: f64 = 0; i < 4; i++) {
     cc = cc + buf[tAt + 28 + i] * mul;
     mul = mul * 256;
   }
   a.contentCrc = cc;
-  const idx: number[] = buf.slice(indexOff, indexOff + indexLen);
+  const idx: f64[] = buf.slice(indexOff, indexOff + indexLen);
   if (crc32c(idx) !== indexCrc) { throw new Error("index checksum does not match"); }
   const c: Cursor = new Cursor(idx);
-  const version: number = c.u8();
+  const version: f64 = c.u8();
   if (version !== 1) { throw new Error("unsupported index version"); }
-  const nf: number = c.varint();
-  for (let i: number = 0; i < nf; i++) {
+  const nf: f64 = c.varint();
+  for (let i: f64 = 0; i < nf; i++) {
     const fe: FileEnt = new FileEnt();
     fe.path = readStr(c);
     fe.mode = c.varint();
     fe.secs = unzigzag(c.varint());
     fe.nanos = c.varint();
     fe.size = c.varint();
-    const nb: number = c.varint();
-    let prev: number = 0;
-    for (let k: number = 0; k < nb; k++) {
-      const id: number = prev + unzigzag(c.varint());
+    const nb: f64 = c.varint();
+    let prev: f64 = 0;
+    for (let k: f64 = 0; k < nb; k++) {
+      const id: f64 = prev + unzigzag(c.varint());
       if (id < 0) { throw new Error("block id out of range"); }
       fe.blocks.push(id);
       prev = id;
     }
     a.files.push(fe);
   }
-  const nbl: number = c.varint();
-  let prevOff: number = 0;
-  for (let i: number = 0; i < nbl; i++) {
+  const nbl: f64 = c.varint();
+  let prevOff: f64 = 0;
+  for (let i: f64 = 0; i < nbl; i++) {
     const r: Rec = new Rec();
     r.off = prevOff + c.varint();
     r.recLen = c.varint();
@@ -1083,8 +1083,8 @@ fn readArchive(buf: number[]): Archive {
     prevOff = r.off;
     a.blocks.push(r);
   }
-  const nd: number = c.varint();
-  for (let i: number = 0; i < nd; i++) {
+  const nd: f64 = c.varint();
+  for (let i: f64 = 0; i < nd; i++) {
     const de: DirEnt = new DirEnt();
     de.path = readStr(c);
     de.mode = c.varint();
@@ -1092,8 +1092,8 @@ fn readArchive(buf: number[]): Archive {
     de.nanos = c.varint();
     a.dirs.push(de);
   }
-  const nl: number = c.varint();
-  for (let i: number = 0; i < nl; i++) {
+  const nl: f64 = c.varint();
+  for (let i: f64 = 0; i < nl; i++) {
     const le: LinkEnt = new LinkEnt();
     le.path = readStr(c);
     le.target = readStr(c);
@@ -1104,16 +1104,16 @@ fn readArchive(buf: number[]): Archive {
   return a;
 }
 
-fn readBlock(buf: number[], a: Archive, id: number): number[] {
-  let cur: number = id;
-  for (let hop: number = 0; hop < 8; hop++) {
+fn readBlock(buf: f64[], a: Archive, id: f64): f64[] {
+  let cur: f64 = id;
+  for (let hop: f64 = 0; hop < 8; hop++) {
     const r: Rec = a.blocks[cur];
-    const payload: number[] = recordPayload(buf, r.off, r.recLen);
+    const payload: f64[] = recordPayload(buf, r.off, r.recLen);
     if (r.kind === KIND_REF) {
       cur = r.target;
       continue;
     }
-    const raw: number[] = decompressBlock(r.kind, payload, r.rawLen);
+    const raw: f64[] = decompressBlock(r.kind, payload, r.rawLen);
     if (raw.length !== r.rawLen) { throw new Error("block came out the wrong length"); }
     return raw;
   }
@@ -1126,47 +1126,47 @@ fn readBlock(buf: number[], a: Archive, id: number): number[] {
 
 export interface Entry {
   path: string;
-  data: number[];
-  mode: number;
-  mtime: number;
+  data: f64[];
+  mode: f64;
+  mtime: f64;
 }
 
 export interface FileInfo {
   path: string;
-  size: number;
-  mode: number;
-  mtime: number;
+  size: f64;
+  mode: f64;
+  mtime: f64;
 }
 
 export interface DirInfo {
   path: string;
-  mode: number;
-  mtime: number;
+  mode: f64;
+  mtime: f64;
 }
 
 export interface LinkInfo {
   path: string;
   target: string;
-  mtime: number;
+  mtime: f64;
 }
 
 export interface FileSpec {
   path: string;
-  data: number[];
-  mode: number;
-  mtime: number;
+  data: f64[];
+  mode: f64;
+  mtime: f64;
 }
 
 export interface DirSpec {
   path: string;
-  mode: number;
-  mtime: number;
+  mode: f64;
+  mtime: f64;
 }
 
 export interface LinkSpec {
   path: string;
   target: string;
-  mtime: number;
+  mtime: f64;
 }
 
 export interface TreeSpec {
@@ -1179,20 +1179,20 @@ export interface TreeSpec {
 // lowercased, or empty when the name has no extension.
 fn extOf(path: string): string {
   let base: string = path;
-  const slash: number = path.lastIndexOf("/");
+  const slash: f64 = path.lastIndexOf("/");
   if (slash >= 0) { base = path.slice(slash + 1); }
-  const dot: number = base.lastIndexOf(".");
+  const dot: f64 = base.lastIndexOf(".");
   if (dot <= 0) { return ""; }
   return base.slice(dot + 1).toLowerCase();
 }
 
-fn cmpPath(a: string, b: string): number {
+fn cmpPath(a: string, b: string): f64 {
   if (a < b) { return -1; }
   if (a > b) { return 1; }
   return 0;
 }
 
-fn cmpFileSpec(a: FileSpec, b: FileSpec): number {
+fn cmpFileSpec(a: FileSpec, b: FileSpec): f64 {
   const ea: string = extOf(a.path);
   const eb: string = extOf(b.path);
   if (ea < eb) { return -1; }
@@ -1200,11 +1200,11 @@ fn cmpFileSpec(a: FileSpec, b: FileSpec): number {
   return cmpPath(a.path, b.path);
 }
 
-fn cmpDirSpec(a: DirSpec, b: DirSpec): number {
+fn cmpDirSpec(a: DirSpec, b: DirSpec): f64 {
   return cmpPath(a.path, b.path);
 }
 
-fn cmpLinkSpec(a: LinkSpec, b: LinkSpec): number {
+fn cmpLinkSpec(a: LinkSpec, b: LinkSpec): f64 {
   return cmpPath(a.path, b.path);
 }
 
@@ -1213,7 +1213,7 @@ fn cmpLinkSpec(a: LinkSpec, b: LinkSpec): number {
 // are sorted by (extension, path) so similar content sits together and two
 // runs over the same tree give the same archive; identical blocks are stored
 // once across all the files.
-export fn compressTree(tree: TreeSpec): number[] {
+export fn compressTree(tree: TreeSpec): f64[] {
   return compressTreeOpts(tree, defaultOptions());
 }
 
@@ -1222,9 +1222,9 @@ export fn compressTree(tree: TreeSpec): number[] {
 // repeated blocks are stored once. The header records the shift, and the
 // records record the engine that coded each block, so a reader needs no
 // options to decode the archive.
-export fn compressTreeOpts(tree: TreeSpec, opts: Options): number[] {
+export fn compressTreeOpts(tree: TreeSpec, opts: Options): f64[] {
   crcInit();
-  let shift: number = Math.floor(opts.blockShift);
+  let shift: f64 = Math.floor(opts.blockShift);
   if (shift < 16) { shift = 16; }
   if (shift > 28) { shift = 28; }
   if (opts.engine !== ENGINE_AUTO && opts.engine !== ENGINE_STORE &&
@@ -1233,15 +1233,15 @@ export fn compressTreeOpts(tree: TreeSpec, opts: Options): number[] {
   }
   const b: Builder = new Builder();
   b.opts = { blockShift: shift, engine: opts.engine, dedup: opts.dedup };
-  for (let i: number = 0; i < 6; i++) { b.out.push(MAGIC[i]); }
+  for (let i: f64 = 0; i < 6; i++) { b.out.push(MAGIC[i]); }
   b.out.push(1);
   b.out.push(shift);
   putU32(b.out, crc32c(b.out.slice(0, 8)));
   const files: FileSpec[] = tree.files.slice();
   files.sort(cmpFileSpec);
   for (const f of files) {
-    const secs: number = Math.floor(f.mtime);
-    const nanos: number = Math.round((f.mtime - secs) * 1000000000);
+    const secs: f64 = Math.floor(f.mtime);
+    const nanos: f64 = Math.round((f.mtime - secs) * 1000000000);
     addFile(b, f.data, f.path, f.mode, secs, nanos);
   }
   const dirsIn: DirSpec[] = tree.dirs.slice();
@@ -1264,10 +1264,10 @@ export fn compressTreeOpts(tree: TreeSpec, opts: Options): number[] {
     le.nanos = Math.round((l.mtime - le.secs) * 1000000000);
     b.links.push(le);
   }
-  const index: number[] = buildIndex(b.files, b.blocks, b.dirs, b.links);
-  const indexOff: number = b.out.length;
-  for (let i: number = 0; i < index.length; i++) { b.out.push(index[i]); }
-  for (let i: number = 0; i < 4; i++) { b.out.push(TRAILER_MAGIC[i]); }
+  const index: f64[] = buildIndex(b.files, b.blocks, b.dirs, b.links);
+  const indexOff: f64 = b.out.length;
+  for (let i: f64 = 0; i < index.length; i++) { b.out.push(index[i]); }
+  for (let i: f64 = 0; i < 4; i++) { b.out.push(TRAILER_MAGIC[i]); }
   putU64(b.out, indexOff);
   putU32(b.out, index.length);
   putU32(b.out, crc32c(index));
@@ -1278,41 +1278,41 @@ export fn compressTreeOpts(tree: TreeSpec, opts: Options): number[] {
 
 // Compress several files into one archive, each with its path, mode and
 // modification time.
-export fn compressFiles(files: FileSpec[]): number[] {
+export fn compressFiles(files: FileSpec[]): f64[] {
   const tree: TreeSpec = { files: files, dirs: [], links: [] };
   return compressTree(tree);
 }
 
 // The files-only form with explicit options.
-export fn compressFilesOpts(files: FileSpec[], opts: Options): number[] {
+export fn compressFilesOpts(files: FileSpec[], opts: Options): f64[] {
   const tree: TreeSpec = { files: files, dirs: [], links: [] };
   return compressTreeOpts(tree, opts);
 }
 
 // Compress data into a .cr archive holding one file named name.
-export fn compress(data: number[], name: string): number[] {
+export fn compress(data: f64[], name: string): f64[] {
   const f: FileSpec = { path: name, data: data, mode: 420, mtime: 0 };
   return compressFiles([f]);
 }
 
 // Every file in the archive, each block checksummed and decoded. Throws when
 // a checksum, length or size disagrees with the archive's own record.
-fn decodeFile(blob: number[], a: Archive, f: FileEnt): number[] {
-  const data: number[] = [];
+fn decodeFile(blob: f64[], a: Archive, f: FileEnt): f64[] {
+  const data: f64[] = [];
   for (const id of f.blocks) {
-    const raw: number[] = readBlock(blob, a, id);
-    for (let i: number = 0; i < raw.length; i++) { data.push(raw[i]); }
+    const raw: f64[] = readBlock(blob, a, id);
+    for (let i: f64 = 0; i < raw.length; i++) { data.push(raw[i]); }
   }
   if (data.length !== f.size) { throw new Error("file came out the wrong size"); }
   return data;
 }
 
-export fn extract(blob: number[]): Entry[] {
+export fn extract(blob: f64[]): Entry[] {
   crcInit();
   const a: Archive = readArchive(blob);
   const out: Entry[] = [];
   for (const f of a.files) {
-    const data: number[] = decodeFile(blob, a, f);
+    const data: f64[] = decodeFile(blob, a, f);
     const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
     out.push(e);
   }
@@ -1338,13 +1338,13 @@ export fn matches(path: string, filters: string[]): boolean {
 // The matching files, each block checksummed and decoded. Only the blocks of
 // the matching files are read, so extracting one file from a large archive
 // does not decode the rest.
-export fn extractSelected(blob: number[], filters: string[]): Entry[] {
+export fn extractSelected(blob: f64[], filters: string[]): Entry[] {
   crcInit();
   const a: Archive = readArchive(blob);
   const out: Entry[] = [];
   for (const f of a.files) {
     if (!matches(f.path, filters)) { continue; }
-    const data: number[] = decodeFile(blob, a, f);
+    const data: f64[] = decodeFile(blob, a, f);
     const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
     out.push(e);
   }
@@ -1353,7 +1353,7 @@ export fn extractSelected(blob: number[], filters: string[]): Entry[] {
 
 // The name, size, mode and time of every file in the archive, without
 // decoding a block.
-export fn list(blob: number[]): FileInfo[] {
+export fn list(blob: f64[]): FileInfo[] {
   crcInit();
   const a: Archive = readArchive(blob);
   const out: FileInfo[] = [];
@@ -1365,7 +1365,7 @@ export fn list(blob: number[]): FileInfo[] {
 }
 
 // The matching files' names, sizes, modes and times, without decoding a block.
-export fn listSelected(blob: number[], filters: string[]): FileInfo[] {
+export fn listSelected(blob: f64[], filters: string[]): FileInfo[] {
   crcInit();
   const a: Archive = readArchive(blob);
   const out: FileInfo[] = [];
@@ -1378,7 +1378,7 @@ export fn listSelected(blob: number[], filters: string[]): FileInfo[] {
 }
 
 // The directories in the archive, with their modes and times.
-export fn dirs(blob: number[]): DirInfo[] {
+export fn dirs(blob: f64[]): DirInfo[] {
   crcInit();
   const a: Archive = readArchive(blob);
   const out: DirInfo[] = [];
@@ -1390,7 +1390,7 @@ export fn dirs(blob: number[]): DirInfo[] {
 }
 
 // The symlinks in the archive, with their targets and times.
-export fn links(blob: number[]): LinkInfo[] {
+export fn links(blob: f64[]): LinkInfo[] {
   crcInit();
   const a: Archive = readArchive(blob);
   const out: LinkInfo[] = [];
@@ -1404,13 +1404,13 @@ export fn links(blob: number[]): LinkInfo[] {
 // Decode every block, check its CRC, and check the whole-content length and
 // CRC the trailer carries; throws on a damaged archive, returns true when the
 // whole archive checks out.
-export fn verify(blob: number[]): boolean {
+export fn verify(blob: f64[]): boolean {
   crcInit();
   const a: Archive = readArchive(blob);
-  let crc: number = 0xFFFFFFFF;
-  let len: number = 0;
-  for (let i: number = 0; i < a.blocks.length; i++) {
-    const raw: number[] = readBlock(blob, a, i);
+  let crc: f64 = 0xFFFFFFFF;
+  let len: f64 = 0;
+  for (let i: f64 = 0; i < a.blocks.length; i++) {
+    const raw: f64[] = readBlock(blob, a, i);
     const rec: Rec = parseRecord(blob, a.blocks[i].off, a.blocks[i].recLen);
     if (crc32c(raw) !== rec.crc) { throw new Error("block checksum does not match"); }
     crc = crcUpdate(crc, raw, 0, raw.length);
@@ -1422,14 +1422,14 @@ export fn verify(blob: number[]): boolean {
 }
 
 export interface BlockInfo {
-  kind: number;
-  rawSize: number;
-  encSize: number;
-  target: number;
+  kind: f64;
+  rawSize: f64;
+  encSize: f64;
+  target: f64;
 }
 
 // The engine name for a block kind, as the container records it.
-export fn kindName(kind: number): string {
+export fn kindName(kind: f64): string {
   if (kind === KIND_STORED) { return "store"; }
   if (kind === KIND_LZ) { return "lz"; }
   if (kind === KIND_BWT) { return "bwt"; }
@@ -1439,11 +1439,11 @@ export fn kindName(kind: number): string {
 
 // Every block record in file order: engine kind, original size, coded size,
 // and the block a reference duplicates (0 for the rest).
-export fn blocks(blob: number[]): BlockInfo[] {
+export fn blocks(blob: f64[]): BlockInfo[] {
   crcInit();
   const a: Archive = readArchive(blob);
   const out: BlockInfo[] = [];
-  for (let i: number = 0; i < a.blocks.length; i++) {
+  for (let i: f64 = 0; i < a.blocks.length; i++) {
     const r: Rec = parseRecord(blob, a.blocks[i].off, a.blocks[i].recLen);
     const b: BlockInfo = { kind: r.kind, rawSize: r.rawLen, encSize: r.recLen, target: r.target };
     out.push(b);

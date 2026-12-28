@@ -7,7 +7,7 @@ import { FileSpec, DirSpec, LinkSpec, TreeSpec } from "./crush.tdm";
 
 export interface WalkResult {
   tree: TreeSpec;
-  skipped: number;
+  skipped: f64;
 }
 
 // The name an input gets inside the archive. A relative input keeps its
@@ -19,7 +19,7 @@ fn storedRoot(input: string): string {
   let s: string = input;
   while (s.length > 1 && s.charAt(s.length - 1) === "/") { s = s.slice(0, s.length - 1); }
   if (s.charAt(0) === "/") {
-    const slash: number = s.lastIndexOf("/");
+    const slash: f64 = s.lastIndexOf("/");
     if (slash >= 0 && slash + 1 < s.length) { return s.slice(slash + 1); }
     return "archive";
   }
@@ -31,8 +31,8 @@ fn storedRoot(input: string): string {
 
 fn addEntry(res: WalkResult, abs: string, rel: string): void {
   const st = fs.lstat(abs);
-  const mode: number = st.mode % 4096;
-  const mtime: number = st.mtimeMs / 1000;
+  const mode: f64 = st.mode % 4096;
+  const mtime: f64 = st.mtimeMs / 1000;
   if (st.isSymbolicLink) {
     const l: LinkSpec = { path: rel, target: fs.readlink(abs), mtime: mtime };
     res.tree.links.push(l);
