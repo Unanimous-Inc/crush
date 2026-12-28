@@ -5,14 +5,48 @@ import { collect } from "./walk.tdm";
 import { isGzip, recompressGzip } from "./gzip.tdm";
 import { isZip, recompressZip } from "./zip.tdm";
 
+const VERSION: string = "0.2.0";
+
 fn usage(): void {
   println("crush - a lossless compressor (tandem)");
   println("  crush a <path>... [-o out.cr]   archive files and directories");
-  println("      [--engine auto|lz|bwt|store] [--block-shift N] [--level 1..9] [--no-dedup] [-f] [-q]");
+  println("      [--engine auto|lz|bwt|store] [--block-shift N] [--level 1..9] [--no-dedup] [-p] [-f] [-q]");
   println("  crush x <archive.cr> [-o dir] [-i path]... [-f] [-q]   extract");
   println("  crush l [-v] [-i path]... <archive.cr>   list (with -v: each block's engine)");
   println("  crush t <archive.cr>            test integrity");
   println("  crush z <file> [-o out] [-f] [-q]   recompress the deflate streams in a gzip or zip");
+  println("  crush info                      show the machine and the engines");
+  println("  crush --version                 print the version");
+  println("Single-letter flags combine, as in -pf; -o and -i take the rest of");
+  println("the word or the next argument as their value (-ofoo.cr or -o foo.cr).");
+}
+
+fn humanBytes(n: f64): string {
+  const units: string[] = ["B", "KB", "MB", "GB", "TB"];
+  let v: f64 = n;
+  let i: f64 = 0;
+  while (v >= 1000 && i < 4) { v = v / 1000; i = i + 1; }
+  if (i === 0) { return String(n) + " B"; }
+  return v.toFixed(1) + " " + units[i];
+}
+
+fn showVersion(): void {
+  println("crush " + VERSION);
+}
+
+// What the machine has and what this build can do with it: the version, the
+// cpu and memory figures the runtime reports, the engines and the format.
+fn showInfo(): void {
+  showVersion();
+  const cpus = os.cpus();
+  if (cpus.length > 0) {
+    println("cpu        " + cpus[0].model);
+  }
+  println("cores      " + String(os.availableParallelism()));
+  println("memory     " + humanBytes(os.totalmem()) + " total, " + humanBytes(os.availableMemory()) + " available");
+  println("engines    store, lz, bwt (chosen per block by size)");
+  println("format     crush container v1, crc-32c per block and over the whole archive");
+  println("options    block shift 19 (average 512 KiB), LZ level 3, dedup on");
 }
 
 fn parentOf(p: string): string {
@@ -57,6 +91,9 @@ fn main(): void {
   const args: string[] = argv;
   if (args.length === 0) { usage(); return; }
   const cmd: string = args[0];
+  if (cmd === "--version" || cmd === "-V") { showVersion(); return; }
+  if (cmd === "--help" || cmd === "-h" || cmd === "help") { usage(); return; }
+  if (cmd === "info") { showInfo(); return; }
   const paths: string[] = [];
   const filters: string[] = [];
   let outPath: string = "";
