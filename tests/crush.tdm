@@ -1,5 +1,5 @@
 // The library surface, through the same import a consumer's package uses.
-import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, defaultOptions, extract, list, dirs, links, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
+import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, verify, blocks, kindName, FileSpec, DirSpec, LinkSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
 
 const data: number[] = [];
 let x: number = 12345;
@@ -316,5 +316,45 @@ assert(badEngine);
 const filesLz: number[] = compressFilesOpts([f2, f1], lzOpts);
 assert(list(filesLz).length === 2);
 assert(verify(filesLz));
+
+// Selective extraction: a filter names a file or a folder, and only the
+// matching files are listed or decoded.
+assert(matches("a/b.txt", ["a/b.txt"]));
+assert(matches("a/b.txt", ["a"]));
+assert(matches("a/b/c.txt", ["a/b"]));
+assert(matches("a/b.txt", ["a/"]));
+assert(matches("a/b.txt", ["."]));
+assert(matches("a/b.txt", [""]));
+assert(matches("a/b.txt", ["x", "a"]));
+assert(!matches("a/bc.txt", ["a/b"]));
+assert(!matches("a/b.txt", ["a/b.txt/c"]));
+assert(!matches("a/b.txt", ["b"]));
+assert(!matches("a/b.txt", []));
+
+const selList = listSelected(multi, ["dir"]);
+assert(selList.length === 1);
+assert(selList[0].path === "dir/c.bin");
+assert(selList[0].size === shifted.length);
+const selList2 = listSelected(multi, ["a.txt", "b.txt"]);
+assert(selList2.length === 2);
+assert(selList2[0].path === "a.txt");
+assert(selList2[1].path === "b.txt");
+assert(listSelected(multi, ["nope"]).length === 0);
+
+const selOut = extractSelected(multi, ["dir"]);
+assert(selOut.length === 1);
+assert(selOut[0].path === "dir/c.bin");
+assert(selOut[0].data.length === shifted.length);
+for (let i: number = 0; i < shifted.length; i++) {
+  if (selOut[0].data[i] !== shifted[i]) { throw new Error("selected file differs at " + String(i)); }
+}
+const selOut2 = extractSelected(multi, ["a.txt"]);
+assert(selOut2.length === 1);
+assert(selOut2[0].path === "a.txt");
+for (let i: number = 0; i < big.length; i++) {
+  if (selOut2[0].data[i] !== big[i]) { throw new Error("selected a.txt differs at " + String(i)); }
+}
+assert(extractSelected(multi, ["nope"]).length === 0);
+assert(extractSelected(multi, ["."]).length === 3);
 
 println("crush library ok");

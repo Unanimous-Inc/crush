@@ -1297,17 +1297,54 @@ export fn compress(data: number[], name: string): number[] {
 
 // Every file in the archive, each block checksummed and decoded. Throws when
 // a checksum, length or size disagrees with the archive's own record.
+fn decodeFile(blob: number[], a: Archive, f: FileEnt): number[] {
+  const data: number[] = [];
+  for (const id of f.blocks) {
+    const raw: number[] = readBlock(blob, a, id);
+    for (let i: number = 0; i < raw.length; i++) { data.push(raw[i]); }
+  }
+  if (data.length !== f.size) { throw new Error("file came out the wrong size"); }
+  return data;
+}
+
 export fn extract(blob: number[]): Entry[] {
   crcInit();
   const a: Archive = readArchive(blob);
   const out: Entry[] = [];
   for (const f of a.files) {
-    const data: number[] = [];
-    for (const id of f.blocks) {
-      const raw: number[] = readBlock(blob, a, id);
-      for (let i: number = 0; i < raw.length; i++) { data.push(raw[i]); }
+    const data: number[] = decodeFile(blob, a, f);
+    const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
+    out.push(e);
+  }
+  return out;
+}
+
+// A filter names a path or a folder: "a/b" matches "a/b" and "a/b/c" but not
+// "a/bc". A trailing slash on the filter is ignored, and "." or "" matches
+// everything.
+export fn matches(path: string, filters: string[]): boolean {
+  for (const f0 of filters) {
+    let f: string = f0;
+    while (f.length > 1 && f.charAt(f.length - 1) === "/") { f = f.slice(0, f.length - 1); }
+    if (f === "" || f === ".") { return true; }
+    if (path === f) { return true; }
+    if (path.length > f.length && path.slice(0, f.length) === f && path.charAt(f.length) === "/") {
+      return true;
     }
-    if (data.length !== f.size) { throw new Error("file came out the wrong size"); }
+  }
+  return false;
+}
+
+// The matching files, each block checksummed and decoded. Only the blocks of
+// the matching files are read, so extracting one file from a large archive
+// does not decode the rest.
+export fn extractSelected(blob: number[], filters: string[]): Entry[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: Entry[] = [];
+  for (const f of a.files) {
+    if (!matches(f.path, filters)) { continue; }
+    const data: number[] = decodeFile(blob, a, f);
     const e: Entry = { path: f.path, data: data, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
     out.push(e);
   }
@@ -1321,6 +1358,19 @@ export fn list(blob: number[]): FileInfo[] {
   const a: Archive = readArchive(blob);
   const out: FileInfo[] = [];
   for (const f of a.files) {
+    const e: FileInfo = { path: f.path, size: f.size, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
+    out.push(e);
+  }
+  return out;
+}
+
+// The matching files' names, sizes, modes and times, without decoding a block.
+export fn listSelected(blob: number[], filters: string[]): FileInfo[] {
+  crcInit();
+  const a: Archive = readArchive(blob);
+  const out: FileInfo[] = [];
+  for (const f of a.files) {
+    if (!matches(f.path, filters)) { continue; }
     const e: FileInfo = { path: f.path, size: f.size, mode: f.mode, mtime: f.secs + f.nanos / 1000000000 };
     out.push(e);
   }
