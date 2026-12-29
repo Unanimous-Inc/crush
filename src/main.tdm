@@ -5,7 +5,7 @@ import { collect, WalkResult } from "./walk.tdm";
 import { isGzip, recompressGzip } from "./gzip.tdm";
 import { isZip, recompressZip } from "./zip.tdm";
 
-const VERSION: string = "0.3.0";
+const VERSION: string = "0.3.1";
 
 fn usage(): void {
   println("crush - a lossless compressor (tandem)");
