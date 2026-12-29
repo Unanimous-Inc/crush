@@ -20,19 +20,19 @@
 // invert: 259 symbols (0..256 plus RUNA=257 and RUNB=258), the full last
 // column, and the rANS state written little-endian before the renorm bytes.
 
-const BWT_SCALE_BITS: f64 = 12;
-const BWT_SCALE: f64 = 4096;
-const BWT_RANS_L: f64 = 8388608;
-const BWT_SYMS: f64 = 259;
-const BWT_ALPHA: f64 = 257;
-const BWT_RUN_A: f64 = 257;
-const BWT_RUN_B: f64 = 258;
-const BWT_NCTX: f64 = 4;
-const BWT_PIECE: f64 = 1048576;
+const BWT_SCALE_BITS: number = 12;
+const BWT_SCALE: number = 4096;
+const BWT_RANS_L: number = 8388608;
+const BWT_SYMS: number = 259;
+const BWT_ALPHA: number = 257;
+const BWT_RUN_A: number = 257;
+const BWT_RUN_B: number = 258;
+const BWT_NCTX: number = 4;
+const BWT_PIECE: number = 1048576;
 
-fn bwtFill(n: f64, v: f64): f64[] {
-  const a: f64[] = [];
-  for (let i: f64 = 0; i < n; i++) { a.push(v); }
+fn bwtFill(n: number, v: number): number[] {
+  const a: number[] = [];
+  for (let i: number = 0; i < n; i++) { a.push(v); }
   return a;
 }
 
@@ -47,67 +47,67 @@ fn bwtFill(n: f64, v: f64): f64[] {
 // first) followed by sa[j] - k for every sa[j] >= k, in sa order. One stable
 // counting sort of that list by the first half's rank gives the order by 2k
 // symbols.
-export fn suffixArrayU32(s: f64[]): f64[] {
-  const n: f64 = s.length;
-  const sa: f64[] = bwtFill(n, 0);
-  let rank: f64[] = bwtFill(n, 0);
-  let r: f64[] = bwtFill(n, 0);
-  const tmp: f64[] = bwtFill(n, 0);
-  const cntSize: f64 = n + 2 > 258 ? n + 2 : 258;
-  const cnt: f64[] = bwtFill(cntSize, 0);
+export fn suffixArrayU32(s: number[]): number[] {
+  const n: number = s.length;
+  const sa: number[] = bwtFill(n, 0);
+  let rank: number[] = bwtFill(n, 0);
+  let r: number[] = bwtFill(n, 0);
+  const tmp: number[] = bwtFill(n, 0);
+  const cntSize: number = n + 2 > 258 ? n + 2 : 258;
+  const cnt: number[] = bwtFill(cntSize, 0);
   // Sort by the first rank (0..256) before doubling: the loop below assumes
   // sa is already in rank order.
-  for (let i: f64 = 0; i < n; i++) { cnt[s[i]] = cnt[s[i]] + 1; }
-  for (let j: f64 = 1; j < 258; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
-  for (let i: f64 = n - 1; i >= 0; i--) {
-    const c: f64 = s[i];
+  for (let i: number = 0; i < n; i++) { cnt[s[i]] = cnt[s[i]] + 1; }
+  for (let j: number = 1; j < 258; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+  for (let i: number = n - 1; i >= 0; i--) {
+    const c: number = s[i];
     cnt[c] = cnt[c] - 1;
     sa[cnt[c]] = i;
   }
-  let classes: f64 = 1;
+  let classes: number = 1;
   rank[sa[0]] = 0;
-  for (let j: f64 = 1; j < n; j++) {
+  for (let j: number = 1; j < n; j++) {
     if (s[sa[j]] !== s[sa[j - 1]]) { classes = classes + 1; }
     rank[sa[j]] = classes - 1;
   }
-  let k: f64 = 1;
+  let k: number = 1;
   while (classes < n) {
     // Suffixes ordered by their second half: empty second halves first, then
     // the suffixes whose second half is sa[j].
-    let t: f64 = 0;
-    for (let i: f64 = n - k; i < n; i++) { tmp[t] = i; t = t + 1; }
-    for (let j: f64 = 0; j < n; j++) {
-      const idx: f64 = sa[j];
+    let t: number = 0;
+    for (let i: number = n - k; i < n; i++) { tmp[t] = i; t = t + 1; }
+    for (let j: number = 0; j < n; j++) {
+      const idx: number = sa[j];
       if (idx >= k) { tmp[t] = idx - k; t = t + 1; }
     }
     // One stable counting sort by the first half's rank.
-    for (let j: f64 = 0; j < classes; j++) { cnt[j] = 0; }
-    for (let i: f64 = 0; i < n; i++) {
-      const key: f64 = rank[tmp[i]];
+    for (let j: number = 0; j < classes; j++) { cnt[j] = 0; }
+    for (let i: number = 0; i < n; i++) {
+      const key: number = rank[tmp[i]];
       cnt[key] = cnt[key] + 1;
     }
-    for (let j: f64 = 1; j < classes; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
-    for (let i: f64 = n - 1; i >= 0; i--) {
-      const idx: f64 = tmp[i];
-      const key: f64 = rank[idx];
+    for (let j: number = 1; j < classes; j++) { cnt[j] = cnt[j] + cnt[j - 1]; }
+    for (let i: number = n - 1; i >= 0; i--) {
+      const idx: number = tmp[i];
+      const key: number = rank[idx];
       cnt[key] = cnt[key] - 1;
       sa[cnt[key]] = idx;
     }
     // New ranks from the (first half, second half) pairs; the second half's
     // rank of the previous suffix is carried over instead of read again.
-    let prev: f64 = sa[0];
-    let prevK: f64 = prev + k < n ? rank[prev + k] + 1 : 0;
+    let prev: number = sa[0];
+    let prevK: number = prev + k < n ? rank[prev + k] + 1 : 0;
     r[prev] = 0;
-    let newClasses: f64 = 1;
-    for (let j: f64 = 1; j < n; j++) {
-      const a: f64 = sa[j];
-      const ka: f64 = a + k < n ? rank[a + k] + 1 : 0;
+    let newClasses: number = 1;
+    for (let j: number = 1; j < n; j++) {
+      const a: number = sa[j];
+      const ka: number = a + k < n ? rank[a + k] + 1 : 0;
       if (rank[a] !== rank[prev] || ka !== prevK) { newClasses = newClasses + 1; }
       r[a] = newClasses - 1;
       prev = a;
       prevK = ka;
     }
-    const swap: f64[] = rank;
+    const swap: number[] = rank;
     rank = r;
     r = swap;
     classes = newClasses;
@@ -120,9 +120,9 @@ export fn suffixArrayU32(s: f64[]): f64[] {
 // Suffix array of data with a unique sentinel appended: ranks start at
 // byte + 1 and the sentinel gets 0, so it sorts before every byte even when
 // the data contains zeroes.
-export fn suffixArrayWithSentinel(data: f64[]): f64[] {
-  const s: f64[] = [];
-  for (let i: f64 = 0; i < data.length; i++) { s.push(data[i] + 1); }
+export fn suffixArrayWithSentinel(data: number[]): number[] {
+  const s: number[] = [];
+  for (let i: number = 0; i < data.length; i++) { s.push(data[i] + 1); }
   s.push(0);
   return suffixArrayU32(s);
 }
@@ -132,12 +132,12 @@ export fn suffixArrayWithSentinel(data: f64[]): f64[] {
 // Forward BWT: fills out with the last column of every rotation of the mapped
 // string (data + 1, sentinel 0), piece_len + 1 bytes, and returns the primary
 // index, the row of the original string where the sentinel sits.
-export fn bwtForward(data: f64[], out: f64[]): f64 {
-  const n: f64 = data.length;
-  const sa: f64[] = suffixArrayWithSentinel(data);
-  let primary: f64 = 0;
-  for (let i: f64 = 0; i < sa.length; i++) {
-    const p: f64 = sa[i];
+export fn bwtForward(data: number[], out: number[]): number {
+  const n: number = data.length;
+  const sa: number[] = suffixArrayWithSentinel(data);
+  let primary: number = 0;
+  for (let i: number = 0; i < sa.length; i++) {
+    const p: number = sa[i];
     if (p === 0) {
       primary = i;
       out.push(0);
@@ -151,26 +151,26 @@ export fn bwtForward(data: f64[], out: f64[]): f64 {
 // Invert the transform: bwt is the last column (rawLen + 1 mapped symbols),
 // primary the row of the original string. Walking LF from the row after it
 // rebuilds the text backwards, and the sentinel maps back to nothing.
-export fn bwtInverse(bwt: f64[], primary: f64, rawLen: f64): f64[] {
-  const n: f64 = bwt.length;
+export fn bwtInverse(bwt: number[], primary: number, rawLen: number): number[] {
+  const n: number = bwt.length;
   if (rawLen === 0) { return []; }
   if (n !== rawLen + 1) { throw new Error("BWT column length disagrees with the piece"); }
   if (primary >= n) { throw new Error("BWT primary index out of range"); }
-  const counts: f64[] = bwtFill(BWT_ALPHA, 0);
-  for (let i: f64 = 0; i < n; i++) { counts[bwt[i]] = counts[bwt[i]] + 1; }
-  const start: f64[] = bwtFill(BWT_ALPHA, 0);
-  let sum: f64 = 0;
-  for (let i: f64 = 0; i < BWT_ALPHA; i++) { start[i] = sum; sum = sum + counts[i]; }
-  const lf: f64[] = bwtFill(n, 0);
-  const seen: f64[] = bwtFill(BWT_ALPHA, 0);
-  for (let i: f64 = 0; i < n; i++) {
-    const c: f64 = bwt[i];
+  const counts: number[] = bwtFill(BWT_ALPHA, 0);
+  for (let i: number = 0; i < n; i++) { counts[bwt[i]] = counts[bwt[i]] + 1; }
+  const start: number[] = bwtFill(BWT_ALPHA, 0);
+  let sum: number = 0;
+  for (let i: number = 0; i < BWT_ALPHA; i++) { start[i] = sum; sum = sum + counts[i]; }
+  const lf: number[] = bwtFill(n, 0);
+  const seen: number[] = bwtFill(BWT_ALPHA, 0);
+  for (let i: number = 0; i < n; i++) {
+    const c: number = bwt[i];
     lf[i] = start[c] + seen[c];
     seen[c] = seen[c] + 1;
   }
-  const out: f64[] = bwtFill(rawLen, 0);
-  let row: f64 = lf[primary];
-  for (let i: f64 = rawLen - 1; i >= 0; i--) {
+  const out: number[] = bwtFill(rawLen, 0);
+  let row: number = lf[primary];
+  for (let i: number = rawLen - 1; i >= 0; i--) {
     if (bwt[row] === 0) { throw new Error("BWT column hit the sentinel early"); }
     out[i] = bwt[row] - 1;
     row = lf[row];
@@ -184,17 +184,17 @@ export fn bwtInverse(bwt: f64[], primary: f64, rawLen: f64): f64[] {
 // in the list of recently seen symbols, which turns the BWT's runs of equal
 // symbols into runs of zeroes. `where` holds each symbol's current index, so
 // the position is read instead of searched for.
-export fn mtfEncode(data: f64[]): f64[] {
-  const table: f64[] = [];
-  const where: f64[] = [];
-  for (let i: f64 = 0; i < BWT_ALPHA; i++) { table.push(i); where.push(i); }
-  const out: f64[] = [];
-  for (let i: f64 = 0; i < data.length; i++) {
-    const b: f64 = data[i];
-    const pos: f64 = where[b];
+export fn mtfEncode(data: number[]): number[] {
+  const table: number[] = [];
+  const where: number[] = [];
+  for (let i: number = 0; i < BWT_ALPHA; i++) { table.push(i); where.push(i); }
+  const out: number[] = [];
+  for (let i: number = 0; i < data.length; i++) {
+    const b: number = data[i];
+    const pos: number = where[b];
     out.push(pos);
-    for (let j: f64 = pos; j > 0; j--) {
-      const v: f64 = table[j - 1];
+    for (let j: number = pos; j > 0; j--) {
+      const v: number = table[j - 1];
       table[j] = v;
       where[v] = j;
     }
@@ -204,16 +204,16 @@ export fn mtfEncode(data: f64[]): f64[] {
   return out;
 }
 
-export fn mtfDecode(data: f64[]): f64[] {
-  const table: f64[] = [];
-  for (let i: f64 = 0; i < BWT_ALPHA; i++) { table.push(i); }
-  const out: f64[] = [];
-  for (let i: f64 = 0; i < data.length; i++) {
-    const p: f64 = data[i];
-    const v: f64 = table[p];
+export fn mtfDecode(data: number[]): number[] {
+  const table: number[] = [];
+  for (let i: number = 0; i < BWT_ALPHA; i++) { table.push(i); }
+  const out: number[] = [];
+  for (let i: number = 0; i < data.length; i++) {
+    const p: number = data[i];
+    const v: number = table[p];
     out.push(v);
     if (p > 0) {
-      for (let j: f64 = p; j > 0; j--) { table[j] = table[j - 1]; }
+      for (let j: number = p; j > 0; j--) { table[j] = table[j - 1]; }
       table[0] = v;
     }
   }
@@ -222,14 +222,14 @@ export fn mtfDecode(data: f64[]): f64[] {
 
 // A run of z zeroes becomes RUNA/RUNB pairs in bijective base 2; every other
 // MTF index passes through unchanged.
-export fn rleEncode(mtf: f64[]): f64[] {
-  const out: f64[] = [];
-  let i: f64 = 0;
+export fn rleEncode(mtf: number[]): number[] {
+  const out: number[] = [];
+  let i: number = 0;
   while (i < mtf.length) {
     if (mtf[i] === 0) {
-      let run: f64 = 0;
+      let run: number = 0;
       while (i < mtf.length && mtf[i] === 0) { run = run + 1; i = i + 1; }
-      let n: f64 = run;
+      let n: number = run;
       while (n > 0) {
         if (n % 2 === 1) {
           out.push(BWT_RUN_A);
@@ -247,21 +247,21 @@ export fn rleEncode(mtf: f64[]): f64[] {
   return out;
 }
 
-export fn rleDecode(syms: f64[], n: f64): f64[] {
-  const out: f64[] = [];
-  let i: f64 = 0;
+export fn rleDecode(syms: number[], n: number): number[] {
+  const out: number[] = [];
+  let i: number = 0;
   while (i < syms.length && out.length < n) {
-    const s: f64 = syms[i];
+    const s: number = syms[i];
     if (s === BWT_RUN_A || s === BWT_RUN_B) {
-      let run: f64 = 0;
-      let weight: f64 = 1;
+      let run: number = 0;
+      let weight: number = 1;
       while (i < syms.length && (syms[i] === BWT_RUN_A || syms[i] === BWT_RUN_B)) {
         if (syms[i] === BWT_RUN_A) { run = run + weight; } else { run = run + 2 * weight; }
         weight = weight * 2;
         i = i + 1;
         if (run > n) { throw new Error("zero run longer than the block"); }
       }
-      for (let k: f64 = 0; k < run; k++) { out.push(0); }
+      for (let k: number = 0; k < run; k++) { out.push(0); }
     } else {
       out.push(s);
       i = i + 1;
@@ -274,7 +274,7 @@ export fn rleDecode(syms: f64[], n: f64): f64[] {
 
 // Context of the next symbol: the previous symbol's bucket. Zeroes (the
 // zero-run symbols) get their own context, then small indices, then the rest.
-fn bwtNextCtx(sym: f64): f64 {
+fn bwtNextCtx(sym: number): number {
   if (sym === 0) { return 0; }
   if (sym < 4) { return 1; }
   if (sym < 16) { return 2; }
@@ -283,44 +283,44 @@ fn bwtNextCtx(sym: f64): f64 {
 
 // Frequency tables for the four contexts, flat: context c, symbol s at
 // c * BWT_SYMS + s. Frequencies sum to BWT_SCALE in every context.
-export fn bwtFreqs(syms: f64[]): f64[] {
-  const counts: f64[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
-  let ctx: f64 = 0;
-  for (let i: f64 = 0; i < syms.length; i++) {
-    const s: f64 = syms[i];
+export fn bwtFreqs(syms: number[]): number[] {
+  const counts: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  let ctx: number = 0;
+  for (let i: number = 0; i < syms.length; i++) {
+    const s: number = syms[i];
     counts[ctx * BWT_SYMS + s] = counts[ctx * BWT_SYMS + s] + 1;
     ctx = bwtNextCtx(s);
   }
-  const freq: f64[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
-  for (let c: f64 = 0; c < BWT_NCTX; c++) {
-    const base: f64 = c * BWT_SYMS;
-    let total: f64 = 0;
-    for (let s: f64 = 0; s < BWT_SYMS; s++) { total = total + counts[base + s]; }
+  const freq: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    let total: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) { total = total + counts[base + s]; }
     if (total === 0) { freq[base] = BWT_SCALE; continue; }
-    let best: f64 = 0;
-    for (let s: f64 = 1; s < BWT_SYMS; s++) {
+    let best: number = 0;
+    for (let s: number = 1; s < BWT_SYMS; s++) {
       if (counts[base + s] > counts[base + best]) { best = s; }
     }
-    for (let s: f64 = 0; s < BWT_SYMS; s++) {
+    for (let s: number = 0; s < BWT_SYMS; s++) {
       if (counts[base + s] > 0) {
-        const f: f64 = Math.floor(counts[base + s] * BWT_SCALE / total);
+        const f: number = Math.floor(counts[base + s] * BWT_SCALE / total);
         freq[base + s] = f < 1 ? 1 : f;
       }
     }
-    let sum: f64 = 0;
-    for (let s: f64 = 0; s < BWT_SYMS; s++) { sum = sum + freq[base + s]; }
+    let sum: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) { sum = sum + freq[base + s]; }
     if (sum < BWT_SCALE) {
       freq[base + best] = freq[base + best] + (BWT_SCALE - sum);
     } else if (sum > BWT_SCALE) {
-      let over: f64 = sum - BWT_SCALE;
+      let over: number = sum - BWT_SCALE;
       while (over > 0) {
-        let pick: f64 = -1;
-        let pickF: f64 = 1;
-        for (let s: f64 = 0; s < BWT_SYMS; s++) {
+        let pick: number = -1;
+        let pickF: number = 1;
+        for (let s: number = 0; s < BWT_SYMS; s++) {
           if (freq[base + s] > pickF) { pick = s; pickF = freq[base + s]; }
         }
         if (pick < 0) { break; }
-        let d: f64 = pickF - 1;
+        let d: number = pickF - 1;
         if (d > over) { d = over; }
         freq[base + pick] = freq[base + pick] - d;
         over = over - d;
@@ -330,12 +330,12 @@ export fn bwtFreqs(syms: f64[]): f64[] {
   return freq;
 }
 
-export fn bwtCums(freq: f64[]): f64[] {
-  const cum: f64[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
-  for (let c: f64 = 0; c < BWT_NCTX; c++) {
-    const base: f64 = c * BWT_SYMS;
-    let acc: f64 = 0;
-    for (let s: f64 = 0; s < BWT_SYMS; s++) {
+export fn bwtCums(freq: number[]): number[] {
+  const cum: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    let acc: number = 0;
+    for (let s: number = 0; s < BWT_SYMS; s++) {
       cum[base + s] = acc;
       acc = acc + freq[base + s];
     }
@@ -348,59 +348,59 @@ export fn bwtCums(freq: f64[]): f64[] {
 // the state passes 2^31 and tandem's bitwise operators are 32-bit signed.
 // The stream is the 4-byte state little-endian, then the renorm bytes in the
 // order the decoder consumes them.
-export fn bwtRansEncode(syms: f64[], freq: f64[], cum: f64[]): f64[] {
-  const n: f64 = syms.length;
-  const ctxs: f64[] = bwtFill(n, 0);
-  let ctx: f64 = 0;
-  for (let i: f64 = 0; i < n; i++) {
+export fn bwtRansEncode(syms: number[], freq: number[], cum: number[]): number[] {
+  const n: number = syms.length;
+  const ctxs: number[] = bwtFill(n, 0);
+  let ctx: number = 0;
+  for (let i: number = 0; i < n; i++) {
     ctxs[i] = ctx;
     ctx = bwtNextCtx(syms[i]);
   }
-  let state: f64 = BWT_RANS_L;
-  const out: f64[] = [];
-  for (let i: f64 = n - 1; i >= 0; i--) {
-    const s: f64 = syms[i];
-    const c: f64 = ctxs[i];
-    const f: f64 = freq[c * BWT_SYMS + s];
-    const start: f64 = cum[c * BWT_SYMS + s];
-    const xmax: f64 = 524288 * f;
+  let state: number = BWT_RANS_L;
+  const out: number[] = [];
+  for (let i: number = n - 1; i >= 0; i--) {
+    const s: number = syms[i];
+    const c: number = ctxs[i];
+    const f: number = freq[c * BWT_SYMS + s];
+    const start: number = cum[c * BWT_SYMS + s];
+    const xmax: number = 524288 * f;
     while (state >= xmax) {
       out.push(state % 256);
       state = Math.floor(state / 256);
     }
     state = Math.floor(state / f) * BWT_SCALE + (state % f) + start;
   }
-  const res: f64[] = [];
+  const res: number[] = [];
   res.push(state % 256);
   res.push(Math.floor(state / 256) % 256);
   res.push(Math.floor(state / 65536) % 256);
   res.push(Math.floor(state / 16777216) % 256);
-  for (let i: f64 = out.length - 1; i >= 0; i--) { res.push(out[i]); }
+  for (let i: number = out.length - 1; i >= 0; i--) { res.push(out[i]); }
   return res;
 }
 
 // Decode n symbols; returns [bytes consumed, ...symbols].
-export fn bwtRansDecode(src: f64[], n: f64, freq: f64[], cum: f64[]): f64[] {
+export fn bwtRansDecode(src: number[], n: number, freq: number[], cum: number[]): number[] {
   if (src.length < 4) { throw new Error("truncated rANS stream"); }
-  let state: f64 = src[0] + src[1] * 256 + src[2] * 65536 + src[3] * 16777216;
-  let pos: f64 = 4;
-  const out: f64[] = [];
-  let ctx: f64 = 0;
-  const lut: f64[] = bwtFill(BWT_NCTX * BWT_SCALE, 0);
-  for (let c: f64 = 0; c < BWT_NCTX; c++) {
-    const base: f64 = c * BWT_SYMS;
-    const lbase: f64 = c * BWT_SCALE;
-    for (let s: f64 = 0; s < BWT_SYMS; s++) {
-      const f: f64 = freq[base + s];
-      const start: f64 = cum[base + s];
-      for (let k: f64 = 0; k < f; k++) { lut[lbase + start + k] = s; }
+  let state: number = src[0] + src[1] * 256 + src[2] * 65536 + src[3] * 16777216;
+  let pos: number = 4;
+  const out: number[] = [];
+  let ctx: number = 0;
+  const lut: number[] = bwtFill(BWT_NCTX * BWT_SCALE, 0);
+  for (let c: number = 0; c < BWT_NCTX; c++) {
+    const base: number = c * BWT_SYMS;
+    const lbase: number = c * BWT_SCALE;
+    for (let s: number = 0; s < BWT_SYMS; s++) {
+      const f: number = freq[base + s];
+      const start: number = cum[base + s];
+      for (let k: number = 0; k < f; k++) { lut[lbase + start + k] = s; }
     }
   }
   while (out.length < n) {
-    const slot: f64 = state % BWT_SCALE;
-    const s: f64 = lut[ctx * BWT_SCALE + slot];
-    const f: f64 = freq[ctx * BWT_SYMS + s];
-    const start: f64 = cum[ctx * BWT_SYMS + s];
+    const slot: number = state % BWT_SCALE;
+    const s: number = lut[ctx * BWT_SCALE + slot];
+    const f: number = freq[ctx * BWT_SYMS + s];
+    const start: number = cum[ctx * BWT_SYMS + s];
     state = f * Math.floor(state / BWT_SCALE) + slot - start;
     while (state < BWT_RANS_L && pos < src.length) {
       state = state * 256 + src[pos];
@@ -409,77 +409,77 @@ export fn bwtRansDecode(src: f64[], n: f64, freq: f64[], cum: f64[]): f64[] {
     out.push(s);
     ctx = bwtNextCtx(s);
   }
-  const res: f64[] = [pos];
-  for (let i: f64 = 0; i < out.length; i++) { res.push(out[i]); }
+  const res: number[] = [pos];
+  for (let i: number = 0; i < out.length; i++) { res.push(out[i]); }
   return res;
 }
 
 // ------------------------------------------------------------------ wrapping
 
-fn bwtPutU16(out: f64[], v: f64): void {
+fn bwtPutU16(out: number[], v: number): void {
   out.push(v % 256);
   out.push(Math.floor(v / 256) % 256);
 }
 
-fn bwtPutU32(out: f64[], v: f64): void {
+fn bwtPutU32(out: number[], v: number): void {
   out.push(v % 256);
   out.push(Math.floor(v / 256) % 256);
   out.push(Math.floor(v / 65536) % 256);
   out.push(Math.floor(v / 16777216) % 256);
 }
 
-fn bwtGetU16(src: f64[], at: f64): f64 {
+fn bwtGetU16(src: number[], at: number): number {
   return src[at] + src[at + 1] * 256;
 }
 
-fn bwtGetU32(src: f64[], at: f64): f64 {
+fn bwtGetU32(src: number[], at: number): number {
   return src[at] + src[at + 1] * 256 + src[at + 2] * 65536 + src[at + 3] * 16777216;
 }
 
 // Compress one block with the BWT engine. Each piece is framed as
 // piece_len u32, primary u32, symbol count u32, the four frequency tables
 // (u16 little-endian), then the rANS stream.
-export fn bwtCompress(data: f64[]): f64[] {
-  const out: f64[] = [];
-  let pos: f64 = 0;
+export fn bwtCompress(data: number[]): number[] {
+  const out: number[] = [];
+  let pos: number = 0;
   while (pos < data.length) {
-    let end: f64 = pos + BWT_PIECE;
+    let end: number = pos + BWT_PIECE;
     if (end > data.length) { end = data.length; }
-    const piece: f64[] = data.slice(pos, end);
-    const bwt: f64[] = [];
-    const primary: f64 = bwtForward(piece, bwt);
-    const mtf: f64[] = mtfEncode(bwt);
-    const syms: f64[] = rleEncode(mtf);
-    const freq: f64[] = bwtFreqs(syms);
-    const cum: f64[] = bwtCums(freq);
-    const coded: f64[] = bwtRansEncode(syms, freq, cum);
+    const piece: number[] = data.slice(pos, end);
+    const bwt: number[] = [];
+    const primary: number = bwtForward(piece, bwt);
+    const mtf: number[] = mtfEncode(bwt);
+    const syms: number[] = rleEncode(mtf);
+    const freq: number[] = bwtFreqs(syms);
+    const cum: number[] = bwtCums(freq);
+    const coded: number[] = bwtRansEncode(syms, freq, cum);
     bwtPutU32(out, piece.length);
     bwtPutU32(out, primary);
     bwtPutU32(out, syms.length);
-    for (let i: f64 = 0; i < freq.length; i++) { bwtPutU16(out, freq[i]); }
-    for (let i: f64 = 0; i < coded.length; i++) { out.push(coded[i]); }
+    for (let i: number = 0; i < freq.length; i++) { bwtPutU16(out, freq[i]); }
+    for (let i: number = 0; i < coded.length; i++) { out.push(coded[i]); }
     pos = end;
   }
   return out;
 }
 
-export fn bwtDecompress(src: f64[], rawLen: f64): f64[] {
-  const out: f64[] = [];
-  let pos: f64 = 0;
+export fn bwtDecompress(src: number[], rawLen: number): number[] {
+  const out: number[] = [];
+  let pos: number = 0;
   while (out.length < rawLen) {
     if (pos + 12 > src.length) { throw new Error("truncated BWT block"); }
-    const pieceLen: f64 = bwtGetU32(src, pos);
-    const primary: f64 = bwtGetU32(src, pos + 4);
-    const nsyms: f64 = bwtGetU32(src, pos + 8);
+    const pieceLen: number = bwtGetU32(src, pos);
+    const primary: number = bwtGetU32(src, pos + 4);
+    const nsyms: number = bwtGetU32(src, pos + 8);
     pos = pos + 12;
     if (pieceLen === 0) { throw new Error("empty BWT piece"); }
-    const freq: f64[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
-    const cum: f64[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
-    for (let c: f64 = 0; c < BWT_NCTX; c++) {
-      let acc: f64 = 0;
-      for (let s: f64 = 0; s < BWT_SYMS; s++) {
+    const freq: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+    const cum: number[] = bwtFill(BWT_NCTX * BWT_SYMS, 0);
+    for (let c: number = 0; c < BWT_NCTX; c++) {
+      let acc: number = 0;
+      for (let s: number = 0; s < BWT_SYMS; s++) {
         if (pos + 2 > src.length) { throw new Error("truncated BWT header"); }
-        const f: f64 = bwtGetU16(src, pos);
+        const f: number = bwtGetU16(src, pos);
         pos = pos + 2;
         freq[c * BWT_SYMS + s] = f;
         cum[c * BWT_SYMS + s] = acc;
@@ -487,15 +487,15 @@ export fn bwtDecompress(src: f64[], rawLen: f64): f64[] {
       }
       if (acc !== BWT_SCALE) { throw new Error("BWT frequency table does not add up"); }
     }
-    const rest: f64[] = src.slice(pos);
-    const dec: f64[] = bwtRansDecode(rest, nsyms, freq, cum);
+    const rest: number[] = src.slice(pos);
+    const dec: number[] = bwtRansDecode(rest, nsyms, freq, cum);
     pos = pos + dec[0];
-    const syms: f64[] = dec.slice(1);
-    const mtf: f64[] = rleDecode(syms, pieceLen + 1);
+    const syms: number[] = dec.slice(1);
+    const mtf: number[] = rleDecode(syms, pieceLen + 1);
     if (mtf.length !== pieceLen + 1) { throw new Error("zero-run decode did not fill the piece"); }
-    const bwt: f64[] = mtfDecode(mtf);
-    const piece: f64[] = bwtInverse(bwt, primary, pieceLen);
-    for (let i: f64 = 0; i < piece.length; i++) { out.push(piece[i]); }
+    const bwt: number[] = mtfDecode(mtf);
+    const piece: number[] = bwtInverse(bwt, primary, pieceLen);
+    for (let i: number = 0; i < piece.length; i++) { out.push(piece[i]); }
   }
   return out;
 }
