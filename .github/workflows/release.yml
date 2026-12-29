@@ -165,6 +165,13 @@ jobs:
           packaging/package.sh bin/crush dist
           ls -la dist
 
+      - name: Record the compiler commit
+        run: |
+          set -euo pipefail
+          echo "${TANDEM_SHA}" > dist/tandem-sha.txt
+          "$TANDEM" --version | tee -a dist/tandem-sha.txt
+          cat dist/tandem-sha.txt
+
       - name: Package for loki
         run: |
           set -euo pipefail
