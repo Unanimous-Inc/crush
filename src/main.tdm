@@ -24,39 +24,39 @@ fn usage(): void {
 // Reading an input that may be the standard input and writing an output that
 // may be the standard output: "-" names the stream, so crush composes in a
 // pipe (crush a - -o - | crush x - -o dir).
-fn readAllStdin(): f64[] {
-  const out: f64[] = [];
+fn readAllStdin(): number[] {
+  const out: number[] = [];
   while (true) {
-    const chunk: f64[] = fs.readBytes(0, 1048576);
+    const chunk: number[] = fs.readBytes(0, 1048576);
     if (chunk.length === 0) { break; }
-    for (let i: f64 = 0; i < chunk.length; i++) { out.push(chunk[i]); }
+    for (let i: number = 0; i < chunk.length; i++) { out.push(chunk[i]); }
   }
   return out;
 }
 
-fn writeAllStdout(data: f64[]): void {
-  let off: f64 = 0;
+fn writeAllStdout(data: number[]): void {
+  let off: number = 0;
   while (off < data.length) {
-    const n: f64 = fs.write(1, data.slice(off));
+    const n: number = fs.write(1, data.slice(off));
     if (n <= 0) { throw new Error("cannot write to the standard output"); }
     off = off + n;
   }
 }
 
-fn readInput(path: string): f64[] {
+fn readInput(path: string): number[] {
   if (path === "-") { return readAllStdin(); }
   return fs.readFileBytes(path);
 }
 
-fn writeOutput(path: string, data: f64[]): void {
+fn writeOutput(path: string, data: number[]): void {
   if (path === "-") { writeAllStdout(data); return; }
   fs.writeFile(path, data);
 }
 
-fn humanBytes(n: f64): string {
+fn humanBytes(n: number): string {
   const units: string[] = ["B", "KB", "MB", "GB", "TB"];
-  let v: f64 = n;
-  let i: f64 = 0;
+  let v: number = n;
+  let i: number = 0;
   while (v >= 1000 && i < 4) { v = v / 1000; i = i + 1; }
   if (i === 0) { return String(n) + " B"; }
   return v.toFixed(1) + " " + units[i];
@@ -73,7 +73,7 @@ fn showInfo(): void {
   const cpus = os.cpus();
   if (cpus.length > 0) {
     const m: string = String(cpus[0].model);
-    const nl: f64 = m.indexOf("\n");
+    const nl: number = m.indexOf("\n");
     println("cpu        " + (nl >= 0 ? m.slice(0, nl) : m));
   }
   println("cores      " + String(os.availableParallelism()));
@@ -84,14 +84,14 @@ fn showInfo(): void {
 }
 
 fn parentOf(p: string): string {
-  const slash: f64 = p.lastIndexOf("/");
+  const slash: number = p.lastIndexOf("/");
   if (slash <= 0) { return ""; }
   return p.slice(0, slash);
 }
 
-fn depthOf(p: string): f64 {
-  let n: f64 = 0;
-  for (let i: f64 = 0; i < p.length; i++) {
+fn depthOf(p: string): number {
+  let n: number = 0;
+  for (let i: number = 0; i < p.length; i++) {
     if (p.charAt(i) === "/") { n = n + 1; }
   }
   return n;
@@ -100,7 +100,7 @@ fn depthOf(p: string): f64 {
 // Hand ownership back when the archive records it. A process that may not
 // give a file away gets an error from chown, which is not a failure to
 // extract: the file keeps the extractor's ownership, as tar does.
-fn restoreOwner(path: string, uid: f64, gid: f64, symlink: boolean): void {
+fn restoreOwner(path: string, uid: number, gid: number, symlink: boolean): void {
   if (uid < 0 && gid < 0) { return; }
   try {
     if (symlink) {
@@ -116,9 +116,9 @@ fn restoreOwner(path: string, uid: f64, gid: f64, symlink: boolean): void {
 // relative and has no ".." component.
 fn safePath(p: string): boolean {
   if (p.length === 0 || p.charAt(0) === "/") { return false; }
-  let start: f64 = 0;
+  let start: number = 0;
   while (start <= p.length) {
-    let end: f64 = p.indexOf("/", start);
+    let end: number = p.indexOf("/", start);
     if (end < 0) { end = p.length; }
     const part: string = p.slice(start, end);
     if (part === "..") { return false; }
@@ -128,7 +128,7 @@ fn safePath(p: string): boolean {
   return true;
 }
 
-fn engineId(name: string): f64 {
+fn engineId(name: string): number {
   if (name === "auto") { return ENGINE_AUTO; }
   if (name === "store") { return ENGINE_STORE; }
   if (name === "lz") { return ENGINE_LZ; }
@@ -151,10 +151,10 @@ fn main(): void {
   let quiet: boolean = false;
   let progress: boolean = false;
   const opts: Options = defaultOptions();
-  for (let i: f64 = 1; i < args.length; i++) {
+  for (let i: number = 1; i < args.length; i++) {
     const a: string = args[i];
     if (a === "--") {
-      for (let k: f64 = i + 1; k < args.length; k++) { paths.push(args[k]); }
+      for (let k: number = i + 1; k < args.length; k++) { paths.push(args[k]); }
       i = args.length;
     } else if (a === "--help") {
       usage();
@@ -168,12 +168,12 @@ fn main(): void {
       opts.engine = engineId(args[i + 1]);
       i = i + 1;
     } else if (a === "--block-shift" && i + 1 < args.length) {
-      const n: f64 = Number.parseInt(args[i + 1], 10);
+      const n: number = Number.parseInt(args[i + 1], 10);
       if (n !== n) { throw new Error("--block-shift needs a number, got " + args[i + 1]); }
       opts.blockShift = n;
       i = i + 1;
     } else if (a === "--level" && i + 1 < args.length) {
-      const n: f64 = Number.parseInt(args[i + 1], 10);
+      const n: number = Number.parseInt(args[i + 1], 10);
       if (n !== n) { throw new Error("--level needs a number, got " + args[i + 1]); }
       opts.level = n;
       i = i + 1;
@@ -183,7 +183,7 @@ fn main(): void {
       // A cluster of single-letter flags, as in -pf. The letters that take a
       // value (o, i) take the rest of the word if there is one, else the next
       // argument.
-      let j: f64 = 1;
+      let j: number = 1;
       while (j < a.length) {
         const c: string = a.charAt(j);
         if (c === "o" || c === "i") {
@@ -244,22 +244,22 @@ fn main(): void {
     } else {
       res = collect(paths);
     }
-    let out: f64[] = [];
+    let out: number[] = [];
     if (progress) {
       // A progress line on stderr: rewritten on a terminal, one line every
       // 5 s on a pipe so nothing is lost to a carriage return.
       const tty: boolean = os.stderr.isTTY === true;
-      const t0: f64[] = os.hrtime();
-      let last: f64 = -1;
+      const t0: number[] = os.hrtime();
+      let last: number = -1;
       let wrote: boolean = false;
-      const tick = (done: f64, tot: f64): void => {
-        const now: f64[] = os.hrtime();
-        const ms: f64 = (now[0] - t0[0]) * 1000 + (now[1] - t0[1]) / 1000000;
+      const tick = (done: number, tot: number): void => {
+        const now: number[] = os.hrtime();
+        const ms: number = (now[0] - t0[0]) * 1000 + (now[1] - t0[1]) / 1000000;
         if (last >= 0 && ms - last < (tty ? 120 : 5000)) { return; }
         last = ms;
-        const el: f64 = ms / 1000;
-        const rate: f64 = el > 0 ? done / el / 1000000 : 0;
-        const pct: f64 = tot > 0 ? done * 100 / tot : 0;
+        const el: number = ms / 1000;
+        const rate: number = el > 0 ? done / el / 1000000 : 0;
+        const pct: number = tot > 0 ? done * 100 / tot : 0;
         const line: string = pct.toFixed(1) + "%  " + humanBytes(done) + " / " + humanBytes(tot) + "  " +
                              rate.toFixed(1) + " MB/s";
         if (tty) {
@@ -275,7 +275,7 @@ fn main(): void {
       out = compressTreeOpts(res.tree, opts);
     }
     writeOutput(outPath, out);
-    let total: f64 = 0;
+    let total: number = 0;
     for (const f of res.tree.files) { total = total + f.data.length; }
     if (!quiet) {
       // The summary goes to stderr when the archive itself goes to stdout, so
@@ -290,7 +290,7 @@ fn main(): void {
     }
   } else if (cmd === "l") {
     if (paths.length === 0) { throw new Error("l: no archive given"); }
-    const blob: f64[] = readInput(paths[0]);
+    const blob: number[] = readInput(paths[0]);
     const fl = filters.length > 0 ? listSelected(blob, filters) : list(blob);
     for (const f of fl) {
       println(String(f.size) + "  " + f.path);
@@ -309,7 +309,7 @@ fn main(): void {
     }
     if (verbose) {
       const bs = blocks(blob);
-      for (let i: f64 = 0; i < bs.length; i++) {
+      for (let i: number = 0; i < bs.length; i++) {
         println("  block " + String(i) + "  " + kindName(bs[i].kind) + "  " + String(bs[i].rawSize) + " -> " + String(bs[i].encSize));
       }
     }
@@ -322,7 +322,7 @@ fn main(): void {
     }
   } else if (cmd === "x") {
     if (paths.length === 0) { throw new Error("x: no archive given"); }
-    const blob: f64[] = readInput(paths[0]);
+    const blob: number[] = readInput(paths[0]);
     if (outPath === "") { outPath = "."; }
     const ds = dirs(blob);
     const ls = links(blob);
@@ -393,10 +393,10 @@ fn main(): void {
     }
     // Directory modes and times are set last, deepest first: writing a file
     // into a directory moves its mtime.
-    const order: f64[] = [];
-    for (let i: f64 = 0; i < selDirs.length; i++) { order.push(i); }
-    order.sort((a: f64, b: f64): f64 => depthOf(selDirs[a].path) - depthOf(selDirs[b].path));
-    for (let k: f64 = order.length - 1; k >= 0; k--) {
+    const order: number[] = [];
+    for (let i: number = 0; i < selDirs.length; i++) { order.push(i); }
+    order.sort((a: number, b: number): number => depthOf(selDirs[a].path) - depthOf(selDirs[b].path));
+    for (let k: number = order.length - 1; k >= 0; k--) {
       const d = selDirs[order[k]];
       const dest: string = outPath + "/" + d.path;
       restoreOwner(dest, d.uid, d.gid, false);
@@ -413,9 +413,9 @@ fn main(): void {
     if (outPath !== "-" && fs.exists(outPath) && !force) {
       throw new Error("output exists: " + outPath + " (use -f to overwrite)");
     }
-    const src: f64[] = readInput(paths[0]);
+    const src: number[] = readInput(paths[0]);
     if (isGzip(src)) {
-      const out: f64[] = recompressGzip(src);
+      const out: number[] = recompressGzip(src);
       writeOutput(outPath, out);
       if (!quiet) {
         const gm: string = "crush: gzip " + String(src.length) + " -> " + String(out.length) + " bytes";
