@@ -15,50 +15,69 @@ Version 0.2.0.
 
 ## Install
 
-`crush` ships as a release binary: one tarball per platform (Linux x86-64,
-macOS on arm64 and on Intel), each holding a single `crush` file, with a
-`SHA256SUMS` file beside them. There is no Windows build.
-
-The installer picks the tarball for the machine and puts `crush` in
-`$CRUSH_PREFIX/bin` (`~/.local/bin` by default):
+crush installs from its release, in one line, into `~/.local/bin`:
 
 ```sh
-curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | sh
 ```
 
-A named release, a system-wide prefix, or a private-repository token (the
-repository is private, so the download needs `GITHUB_TOKEN` set to a token that
-can read it):
+The script reads the machine (Linux x86-64, macOS arm64, macOS x86-64; there is
+no Windows build), downloads that release tarball, checks it against the
+release's `SHA256SUMS`, puts `crush` in `$CRUSH_PREFIX/bin` (default
+`~/.local/bin`), prints the version and names the PATH line to add when the
+prefix is not on it. A named release and a system-wide prefix:
 
 ```sh
-curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | CRUSH_VERSION=0.2.0 sh
-curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | CRUSH_PREFIX=/usr/local sh
-curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | GITHUB_TOKEN=$GITHUB_TOKEN sh
+curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_VERSION=0.3.0 sh
+curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_PREFIX=/usr/local sh
 ```
 
-By hand, without the script: download the tarball for the machine (os `linux`
-or `macos`, arch `x86_64` or `arm64`) and `SHA256SUMS` from the release, check
-the tarball against the sums, untar it and put the `crush` inside on the PATH.
+The same script travels with each release, so a pinned release can be installed
+from its own copy:
+`https://github.com/Unanimous-Inc/crush/releases/download/v0.3.0/install.sh`.
+
+By hand: download the tarball for the machine (os `linux` or `macos`, arch
+`x86_64` or `arm64`) and `SHA256SUMS` from the release, check the tarball
+against the sums, untar it and put the `crush` inside on the PATH.
 
 ```sh
-base=https://github.com/Unanimous-Inc/crush/releases/download/v0.2.0
-curl -fsSL -O "$base/crush-0.2.0-linux-x86_64.tar.gz" -O "$base/SHA256SUMS"
+base=https://github.com/Unanimous-Inc/crush/releases/download/v0.3.0
+curl -fsSL -O "$base/crush-0.3.0-linux-x86_64.tar.gz" -O "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf crush-0.2.0-linux-x86_64.tar.gz
+tar -xzf crush-0.3.0-linux-x86_64.tar.gz
 install -m 755 crush ~/.local/bin/crush
-crush --version    # crush 0.2.0
+crush --version    # crush 0.3.0
 ```
 
-`CRUSH_TARBALL=/path/to/crush-0.2.0-linux-x86_64.tar.gz sh install.sh` installs
-from a tarball already on disk without downloading.
+`CRUSH_TARBALL=/path/to/crush-0.3.0-linux-x86_64.tar.gz CRUSH_SUMS=/path/to/SHA256SUMS sh install.sh`
+installs from a tarball already on disk, checking it against the sums when they
+are given.
 
-`make package` (or `packaging/package.sh <binary> [outdir]`) makes that
-tarball (`crush-<VERSION>-<os>-<arch>.tar.gz`) in `dist/`, and `tests/install.sh` runs the package
-and the installer into a temporary prefix and checks the installed binary
-answers `--version`, `--help` and `info` and round-trips a file. The release is
-cut by `.github/workflows/release.yml`: pushing a `vX.Y.Z` tag whose `VERSION`
-says `X.Y.Z` builds the three binaries, checks each before packaging, and
-publishes the tarballs with `SHA256SUMS` and `install.sh`.
+### With loki
+
+crush is also a [loki](https://github.com/Unanimous-Inc/loki) package, so it can
+be installed from the catalog and built by the project's own compiler:
+
+```sh
+loki install crush              # the library: import { compress, extract } from "crush"
+loki install --global crush     # the same, plus crush on $LOKI_PREFIX/bin
+```
+
+The package's `loki.toon` names the binary target as well (`bin`, the artefact
+loki builds `src/main.tdm` to), which is what puts `crush` on the PATH.
+
+### How the release is cut
+
+`make package` (or `packaging/package.sh <binary> [outdir]`) makes the platform
+tarball `crush-<VERSION>-<os>-<arch>.tar.gz` in `dist/`, and
+`packaging/loki-package.sh` makes the loki package `crush-<VERSION>.tar.gz`
+(`package.tdm`, `loki.toon`, `src/`, `tests/`). `.github/workflows/release.yml`
+builds it all from a `vX.Y.Z` tag whose `VERSION` file says `X.Y.Z`: it checks
+the tag is on `main` and unreleased, builds the three binaries, checks each one
+answers `--version`, `--help` and `info` and round-trips a file before
+packaging, and publishes the tarballs with `SHA256SUMS` and `install.sh`.
+`tests/install.sh` runs the packaging and the installer into a temporary prefix
+and `tests/loki-package.sh` checks the package layout and manifest.
 
 ## Build and run
 
