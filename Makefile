@@ -18,6 +18,7 @@ test: build
 	sh tests/stream.sh $(BIN)
 	sh tests/cli.sh $(BIN)
 	sh tests/install.sh $(BIN)
+	sh tests/loki-package.sh
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
 	./bin/crush-test
 	sh tests/rans.sh
