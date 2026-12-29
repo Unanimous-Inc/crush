@@ -228,8 +228,13 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/SHA256SUMS" "$base/SHA256SUMS"
           ( cd "$RUNNER_TEMP" && grep -F "./${name}" SHA256SUMS > sums.txt && shasum -a 256 -c sums.txt )
           tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/tandem"
-          "$RUNNER_TEMP/tandem/bin/tandem" --version | tee "$RUNNER_TEMP/compiler.txt"
-          echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
+          # the Linux tarball carries bin/tandem, the macOS one tandem at its root
+          bin="$RUNNER_TEMP/tandem/bin/tandem"
+          [ -x "$bin" ] || bin="$RUNNER_TEMP/tandem/tandem"
+          [ -x "$bin" ] || { echo "::error::no tandem binary in $name"; exit 1; }
+          echo "compiler binary: $bin"
+          "$bin" --version | tee "$RUNNER_TEMP/compiler.txt"
+          echo "TANDEM=$bin" >> "$GITHUB_ENV"
 
       - name: Build crush
         run: |
