@@ -42,7 +42,7 @@ digest() {
 
 # check <tarball> <sums file> <file name in the sums file>
 check() {
-  line=$(grep -E "[[:space:]]\*?${3}\$" "$2" | head -1 || true)
+  line=$(grep -E "[[:space:]]\*?(\./)?${3}\$" "$2" | head -1 || true)
   if [ -z "$line" ]; then
     echo "crush: $2 has no line for $3" >&2
     exit 1
