@@ -25,7 +25,7 @@ grep -q 'arch: x86_64' "$W"
 grep -q 'arch: arm64' "$W"
 # the preflight reads VERSION at the tag, the publish writes sums and attaches install.sh
 grep -q 'refs/tags/${TAG}:VERSION' "$W"
-grep -q 'sha256sum ./\*.tar.gz > SHA256SUMS' "$W"
+grep -q 'sha256sum ./\*.tar.gz | sed' "$W"
 grep -q 'install -m 755 install.sh dist/install.sh' "$W"
 grep -q 'gh release create' "$W"
 # the installer the release attaches is the one the repo tests
