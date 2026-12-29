@@ -87,7 +87,7 @@ explicit receiver parameter (`self: C`) that main carries and v4.14 ships. The
 
 ```sh
 make            # tandem build src/main.tdm -o bin/crush
-make test       # the CLI round trip and tree test, the library test, the install test, the rANS, BWT, splitter and deflate tests
+make test       # the CLI round trip and tree test, the library test, the install and package tests, the rANS, BWT, splitter and deflate tests
 ```
 
 ```
@@ -223,10 +223,13 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
 
 * Install and release: `packaging/package.sh` packs a built binary as
   `crush-<VERSION>-<os>-<arch>.tar.gz` (Linux x86-64, macOS arm64 and Intel),
-  `install.sh` downloads the tarball for the machine it runs on and installs
-  `crush` into `$CRUSH_PREFIX/bin`, and `.github/workflows/release.yml` builds,
-  smoke-tests and publishes all three from a `vX.Y.Z` tag with `SHA256SUMS` and
-  the installer attached.
+  `packaging/loki-package.sh` packs the loki package `crush-<VERSION>.tar.gz`,
+  `install.sh` downloads the tarball for the machine and checks it against the
+  release's `SHA256SUMS` before installing `crush` into `$CRUSH_PREFIX/bin`, and
+  `.github/workflows/release.yml` builds, smoke-tests and publishes all of it
+  from a `vX.Y.Z` tag with the installer attached. The package manifest
+  (`package.tdm`, `loki.toon`) also names the binary target, so a loki install
+  puts `crush` on the PATH.
 
 ## What is not there yet
 
