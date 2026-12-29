@@ -60,4 +60,14 @@ if CRUSH_TARBALL="$tgz" CRUSH_PREFIX="$T/prefix" CRUSH_OS=plan9 sh packaging/pac
   exit 1
 fi
 
+# 6. a sums file written with ./ in front of the names (the release's own
+#    `sha256sum ./*.tar.gz` shape) is accepted too.
+mkdir -p "$T/dotsums"
+cp "$tgz" "$T/dotsums/"
+( cd "$T/dotsums" && sha256sum ./*.tar.gz > SHA256SUMS )
+head -1 "$T/dotsums/SHA256SUMS" | grep -q '\./'
+CRUSH_TARBALL="$T/dotsums/$(basename "$tgz")" CRUSH_SUMS="$T/dotsums/SHA256SUMS" CRUSH_PREFIX="$T/prefix2" sh install.sh > "$T/dot.txt"
+grep -q 'checksum ok' "$T/dot.txt"
+[ -x "$T/prefix2/bin/crush" ]
+
 echo "install ok: crush $VER at $T/prefix/bin/crush ($(stat -c %s "$T/prefix/bin/crush" 2>/dev/null || stat -f %z "$T/prefix/bin/crush") bytes)"
