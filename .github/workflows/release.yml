@@ -131,10 +131,13 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 "$TANDEM_REPO" "$RUNNER_TEMP/tandem"
+          sha=$(git -C "$RUNNER_TEMP/tandem" rev-parse HEAD)
+          echo "compiler: tandem $sha"
           make -C "$RUNNER_TEMP/tandem" -j"$(nproc)"
           "$RUNNER_TEMP/tandem/bin/tandem" --version
           echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
           echo "PATH=$RUNNER_TEMP/tandem/bin:$PATH" >> "$GITHUB_ENV"
+          echo "TANDEM_SHA=$sha" >> "$GITHUB_ENV"
 
       - name: Build crush
         run: |
@@ -211,9 +214,12 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 "$TANDEM_REPO" "$RUNNER_TEMP/tandem"
+          sha=$(git -C "$RUNNER_TEMP/tandem" rev-parse HEAD)
+          echo "compiler: tandem $sha"
           make -C "$RUNNER_TEMP/tandem" -j2
           "$RUNNER_TEMP/tandem/bin/tandem" --version
           echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
+          echo "TANDEM_SHA=$sha" >> "$GITHUB_ENV"
 
       - name: Build crush
         run: |
