@@ -323,6 +323,8 @@ jobs:
             echo ""
             echo "The loki package is \`crush-${VERSION}.tar.gz\`: \`loki install crush@${VERSION}\`."
             echo ""
+            echo "Built with tandem \`$(head -1 dist/tandem-sha.txt)\`."
+            echo ""
             echo '```'
             cat dist/SHA256SUMS
             echo '```'
