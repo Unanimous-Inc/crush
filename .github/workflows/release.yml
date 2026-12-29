@@ -162,11 +162,20 @@ jobs:
           packaging/package.sh bin/crush dist
           ls -la dist
 
+      - name: Package for loki
+        run: |
+          set -euo pipefail
+          packaging/loki-package.sh dist
+          ls -la dist
+          tar -tzf "dist/crush-${VERSION}.tar.gz" | awk -F/ '{print $1}' | sort -u
+
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: crush-linux-x86_64
-          path: dist/crush-*-linux-x86_64.tar.gz
+          path: |
+            dist/crush-*-linux-x86_64.tar.gz
+            dist/crush-[0-9]*.tar.gz
           if-no-files-found: error
 
   macos:
@@ -288,6 +297,7 @@ jobs:
             echo "| \`crush-${VERSION}-linux-x86_64.tar.gz\` | Linux x86-64 |"
             echo "| \`crush-${VERSION}-macos-arm64.tar.gz\` | Apple silicon Macs |"
             echo "| \`crush-${VERSION}-macos-x86_64.tar.gz\` | Intel Macs |"
+            echo "| \`crush-${VERSION}.tar.gz\` | the loki package (source) |"
             echo ""
             echo "Install with:"
             echo ""
@@ -295,7 +305,9 @@ jobs:
             echo "curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | sh"
             echo '```'
             echo ""
-            echo "or unpack the tarball for your machine and put \`crush\` on your PATH. \`SHA256SUMS\` covers all three."
+            echo "or unpack the tarball for your machine and put \`crush\` on your PATH. \`SHA256SUMS\` covers every tarball."
+            echo ""
+            echo "The loki package is \`crush-${VERSION}.tar.gz\`: \`loki install crush@${VERSION}\`."
             echo ""
             echo '```'
             cat dist/SHA256SUMS
