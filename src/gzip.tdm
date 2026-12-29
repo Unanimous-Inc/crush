@@ -5,31 +5,31 @@
 
 import { inflate, deflate, crc32Ieee } from "./deflate.tdm";
 
-export fn isGzip(src: f64[]): boolean {
+export fn isGzip(src: number[]): boolean {
   return src.length >= 18 && src[0] === 0x1f && src[1] === 0x8b && src[2] === 8;
 }
 
 class Member {
-  headerEnd: f64 = 0;
-  bodyEnd: f64 = 0;
-  end: f64 = 0;
-  size: f64 = 0;
-  crc: f64 = 0;
+  headerEnd: number = 0;
+  bodyEnd: number = 0;
+  end: number = 0;
+  size: number = 0;
+  crc: number = 0;
 }
 
 // Parse the member that starts at `at`: its header, the deflate body (whose
 // length only inflate knows) and the 8-byte trailer. Throws when the header
 // runs past the input or the trailer is missing.
-fn parseMember(src: f64[], at: f64): Member {
-  const n: f64 = src.length;
+fn parseMember(src: number[], at: number): Member {
+  const n: number = src.length;
   if (at + 18 > n || src[at] !== 0x1f || src[at + 1] !== 0x8b || src[at + 2] !== 8) {
     throw new Error("not a gzip member");
   }
-  const flags: f64 = src[at + 3];
-  let p: f64 = at + 10;
+  const flags: number = src[at + 3];
+  let p: number = at + 10;
   if ((flags & 4) !== 0) {
     if (p + 2 > n) { throw new Error("gzip header runs past the input"); }
-    const xlen: f64 = src[p] + src[p + 1] * 256;
+    const xlen: number = src[p] + src[p + 1] * 256;
     p = p + 2 + xlen;
   }
   if ((flags & 8) !== 0) {
@@ -43,7 +43,7 @@ fn parseMember(src: f64[], at: f64): Member {
   if ((flags & 2) !== 0) { p = p + 2; }
   if (p + 8 > n) { throw new Error("gzip header runs past the input"); }
   const res = inflate(src.slice(p));
-  const bodyEnd: f64 = p + res.used;
+  const bodyEnd: number = p + res.used;
   if (bodyEnd + 8 > n) { throw new Error("gzip member has no trailer"); }
   const m: Member = new Member();
   m.headerEnd = p;
@@ -59,27 +59,27 @@ fn parseMember(src: f64[], at: f64): Member {
 // whole result is smaller than the input. Throws when a member's checksum or
 // size disagrees with its bytes, when bytes after the last member are not
 // another member, or when nothing got smaller.
-export fn recompressGzip(src: f64[]): f64[] {
+export fn recompressGzip(src: number[]): number[] {
   if (!isGzip(src)) { throw new Error("not a gzip member"); }
-  const out: f64[] = [];
-  let pos: f64 = 0;
+  const out: number[] = [];
+  let pos: number = 0;
   while (pos < src.length) {
     if (pos + 18 > src.length || src[pos] !== 0x1f || src[pos + 1] !== 0x8b || src[pos + 2] !== 8) {
       throw new Error("trailing bytes after the last gzip member");
     }
     const m: Member = parseMember(src, pos);
-    const body: f64[] = src.slice(m.headerEnd, m.bodyEnd);
+    const body: number[] = src.slice(m.headerEnd, m.bodyEnd);
     const res = inflate(body);
-    const plain: f64[] = res.data;
+    const plain: number[] = res.data;
     if (plain.length !== m.size) { throw new Error("gzip size disagrees with the trailer"); }
     if (crc32Ieee(plain) !== m.crc) { throw new Error("gzip checksum does not match"); }
-    const coded: f64[] = deflate(plain);
+    const coded: number[] = deflate(plain);
     if (coded.length < body.length) {
-      for (let i: f64 = pos; i < m.headerEnd; i++) { out.push(src[i]); }
-      for (let i: f64 = 0; i < coded.length; i++) { out.push(coded[i]); }
-      for (let i: f64 = m.bodyEnd; i < m.end; i++) { out.push(src[i]); }
+      for (let i: number = pos; i < m.headerEnd; i++) { out.push(src[i]); }
+      for (let i: number = 0; i < coded.length; i++) { out.push(coded[i]); }
+      for (let i: number = m.bodyEnd; i < m.end; i++) { out.push(src[i]); }
     } else {
-      for (let i: f64 = pos; i < m.end; i++) { out.push(src[i]); }
+      for (let i: number = pos; i < m.end; i++) { out.push(src[i]); }
     }
     pos = m.end;
   }
