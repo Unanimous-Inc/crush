@@ -1,4 +1,5 @@
 entry: src/crush.tdm
+bin[1]: build/dev/crush/crush/src-main.bin
 deps: []
 targets[6]:
   - name: crush
