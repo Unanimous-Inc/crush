@@ -16,11 +16,31 @@ tgz="$T/dist/crush-$VER-linux-x86_64.tar.gz"
 tar -tzf "$tgz" | grep -qx crush
 echo "$out" | grep -q 'crush-.*\.tar\.gz$'
 
-# 2. install from that tarball into a prefix
-CRUSH_TARBALL="$tgz" CRUSH_PREFIX="$T/prefix" sh install.sh > "$T/install.txt"
+# 2. install from that tarball into a prefix, checked against the sums file
+printf '%s\n' "$out" > "$T/SHA256SUMS"
+CRUSH_TARBALL="$tgz" CRUSH_SUMS="$T/SHA256SUMS" CRUSH_PREFIX="$T/prefix" sh install.sh > "$T/install.txt"
 [ -x "$T/prefix/bin/crush" ]
 grep -q 'install' "$T/install.txt"
+grep -q 'checksum ok' "$T/install.txt"
 grep -q 'PATH' "$T/install.txt"
+
+# 2a. a tarball that does not match the sums is refused, and nothing is installed
+mkdir -p "$T/tam"
+cp "$tgz" "$T/tam/$(basename "$tgz")"
+printf 'x' >> "$T/tam/$(basename "$tgz")"
+if CRUSH_TARBALL="$T/tam/$(basename "$tgz")" CRUSH_SUMS="$T/SHA256SUMS" CRUSH_PREFIX="$T/nope" sh install.sh > "$T/bad.txt" 2>&1; then
+  echo "install accepted a tarball that does not match its checksum" >&2
+  exit 1
+fi
+grep -q 'does not match its checksum' "$T/bad.txt"
+[ ! -e "$T/nope/bin/crush" ]
+# and a sums file with no line for the file is refused too
+: > "$T/empty-sums"
+if CRUSH_TARBALL="$tgz" CRUSH_SUMS="$T/empty-sums" CRUSH_PREFIX="$T/nope" sh install.sh > "$T/noline.txt" 2>&1; then
+  echo "install accepted a sums file with no line for the tarball" >&2
+  exit 1
+fi
+grep -q 'has no line for' "$T/noline.txt"
 
 # 3. the installed binary answers
 [ "$("$T/prefix/bin/crush" --version)" = "crush $VER" ]
@@ -34,7 +54,7 @@ printf 'hello crush\n' > "$T/in.txt"
   && "$T/prefix/bin/crush" x in.cr -o out -q && cmp in.txt out/in.txt )
 
 # 5. a second install overwrites the first, and an unknown OS is refused.
-CRUSH_TARBALL="$tgz" CRUSH_PREFIX="$T/prefix" sh install.sh > /dev/null
+CRUSH_TARBALL="$tgz" CRUSH_SUMS="$T/SHA256SUMS" CRUSH_PREFIX="$T/prefix" sh install.sh > /dev/null
 if CRUSH_TARBALL="$tgz" CRUSH_PREFIX="$T/prefix" CRUSH_OS=plan9 sh packaging/package.sh "$BIN" "$T/bad" 2>/dev/null; then
   echo "package accepted an unknown os" >&2
   exit 1
