@@ -7,7 +7,7 @@ import { FileSpec, DirSpec, LinkSpec, HardSpec, TreeSpec } from "./crush.tdm";
 
 export interface WalkResult {
   tree: TreeSpec;
-  skipped: f64;
+  skipped: number;
 }
 
 // The name an input gets inside the archive. A relative input keeps its
@@ -19,7 +19,7 @@ fn storedRoot(input: string): string {
   let s: string = input;
   while (s.length > 1 && s.charAt(s.length - 1) === "/") { s = s.slice(0, s.length - 1); }
   if (s.charAt(0) === "/") {
-    const slash: f64 = s.lastIndexOf("/");
+    const slash: number = s.lastIndexOf("/");
     if (slash >= 0 && slash + 1 < s.length) { return s.slice(slash + 1); }
     return "archive";
   }
@@ -32,12 +32,12 @@ fn storedRoot(input: string): string {
 // A regular file with more than one link is recorded with its inode key, so
 // that after the walk one name of each group can be stored as the file and
 // the rest as hard links to it.
-fn addEntry(res: WalkResult, abs: string, rel: string, keys: string[], idx: f64[]): void {
+fn addEntry(res: WalkResult, abs: string, rel: string, keys: string[], idx: number[]): void {
   const st = fs.lstat(abs);
-  const mode: f64 = st.mode % 4096;
-  const mtime: f64 = st.mtimeMs / 1000;
-  const uid: f64 = st.uid;
-  const gid: f64 = st.gid;
+  const mode: number = st.mode % 4096;
+  const mtime: number = st.mtimeMs / 1000;
+  const uid: number = st.uid;
+  const gid: number = st.gid;
   if (st.isSymbolicLink) {
     const l: LinkSpec = { path: rel, target: fs.readlink(abs), mtime: mtime, uid: uid, gid: gid };
     res.tree.links.push(l);
@@ -59,12 +59,12 @@ fn addEntry(res: WalkResult, abs: string, rel: string, keys: string[], idx: f64[
 // One file per inode: the name that sorts first is kept as the file, and the
 // other names of the same inode become hard links to it. The choice is by
 // path, not by readdir order, so two runs over a tree give the same archive.
-fn linkDuplicates(res: WalkResult, keys: string[], idx: f64[], hards: HardSpec[]): void {
+fn linkDuplicates(res: WalkResult, keys: string[], idx: number[], hards: HardSpec[]): void {
   const kept: FileSpec[] = [];
-  for (let i: f64 = 0; i < res.tree.files.length; i++) {
+  for (let i: number = 0; i < res.tree.files.length; i++) {
     const f: FileSpec = res.tree.files[i];
     let key: string = "";
-    for (let k: f64 = 0; k < idx.length; k++) {
+    for (let k: number = 0; k < idx.length; k++) {
       if (idx[k] === i) { key = keys[k]; }
     }
     if (key === "") {
@@ -72,10 +72,10 @@ fn linkDuplicates(res: WalkResult, keys: string[], idx: f64[], hards: HardSpec[]
       continue;
     }
     let canonical: string = f.path;
-    for (let j: f64 = 0; j < res.tree.files.length; j++) {
+    for (let j: number = 0; j < res.tree.files.length; j++) {
       const g: FileSpec = res.tree.files[j];
       let k2: string = "";
-      for (let k: f64 = 0; k < idx.length; k++) {
+      for (let k: number = 0; k < idx.length; k++) {
         if (idx[k] === j) { k2 = keys[k]; }
       }
       if (k2 === key && g.path < canonical) { canonical = g.path; }
@@ -90,7 +90,7 @@ fn linkDuplicates(res: WalkResult, keys: string[], idx: f64[], hards: HardSpec[]
   res.tree.files = kept;
 }
 
-fn walkDir(res: WalkResult, abs: string, rel: string, keys: string[], idx: f64[]): void {
+fn walkDir(res: WalkResult, abs: string, rel: string, keys: string[], idx: number[]): void {
   const entries = fs.readdir(abs, { withFileTypes: true });
   for (const e of entries) {
     const childAbs: string = abs + "/" + e.name;
@@ -113,7 +113,7 @@ export fn collect(inputs: string[]): WalkResult {
   const links: LinkSpec[] = [];
   const hards: HardSpec[] = [];
   const keys: string[] = [];
-  const idx: f64[] = [];
+  const idx: number[] = [];
   const tree: TreeSpec = { files: files, dirs: dirs, links: links, hard: hards };
   const res: WalkResult = { tree: tree, skipped: 0 };
   for (const input of inputs) {
