@@ -19,6 +19,7 @@ test: build
 	sh tests/cli.sh $(BIN)
 	sh tests/install.sh $(BIN)
 	sh tests/loki-package.sh
+	sh tests/workflow.sh
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
 	./bin/crush-test
 	sh tests/rans.sh
