@@ -76,8 +76,10 @@ builds it all from a `vX.Y.Z` tag whose `VERSION` file says `X.Y.Z`: it checks
 the tag is on `main` and unreleased, builds the three binaries, checks each one
 answers `--version`, `--help` and `info` and round-trips a file before
 packaging, and publishes the tarballs with `SHA256SUMS` and `install.sh`.
-`tests/install.sh` runs the packaging and the installer into a temporary prefix
-and `tests/loki-package.sh` checks the package layout and manifest. Each build
+`tests/install.sh` runs the packaging and the installer into a temporary prefix,
+`tests/loki-package.sh` checks the package layout and manifest, and
+`tests/workflow.sh` checks the release workflow itself (three platforms, no
+Windows, the compiler version `package.tdm` names). Each build
 job prints the tandem commit it built the compiler from (and the Linux job
 attaches it beside the artifacts), so the release notes name the compiler commit
 too.
@@ -94,7 +96,7 @@ tandem main builds the same tree.
 
 ```sh
 make            # tandem build src/main.tdm -o bin/crush
-make test       # the CLI round trip and tree test, the library test, the install and package tests, the rANS, BWT, splitter and deflate tests
+make test       # the CLI round trip and tree test, the library test, the install, package and workflow tests, the rANS, BWT, splitter and deflate tests
 ```
 
 ```
