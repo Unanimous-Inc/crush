@@ -1,18 +1,18 @@
 // The library surface, through the same import a consumer's package uses.
 import { compress, compressFiles, compressFilesOpts, compressTree, compressTreeOpts, compressTreeProgress, defaultOptions, extract, extractSelected, list, listSelected, matches, dirs, links, hardLinks, verify, checkArchive, blocks, kindName, FileSpec, DirSpec, LinkSpec, HardSpec, TreeSpec, Options, ENGINE_AUTO, ENGINE_STORE, ENGINE_LZ, ENGINE_BWT } from "../src/crush.tdm";
 
-const data: f64[] = [];
-let x: f64 = 12345;
-for (let i: f64 = 0; i < 70000; i++) {
+const data: number[] = [];
+let x: number = 12345;
+for (let i: number = 0; i < 70000; i++) {
   x = (x * 1103515245 + 12345) % 2147483648;
   data.push(Math.floor(x / 65536) % 251);
 }
 
-const blob: f64[] = compress(data, "data.bin");
+const blob: number[] = compress(data, "data.bin");
 // The header checksum is the real CRC-32C of the first eight header bytes
 // (magic, version, block shift 19): the table must stay unsigned while it is
 // built, or the checksum is not CRC-32C at all.
-const hdrCrc: f64 = blob[8] + blob[9] * 256 + blob[10] * 65536 + blob[11] * 16777216;
+const hdrCrc: number = blob[8] + blob[9] * 256 + blob[10] * 65536 + blob[11] * 16777216;
 assert(hdrCrc === 0xF004D43C);
 assert(blob[7] === 19);
 const info = list(blob);
@@ -29,7 +29,7 @@ const files = extract(blob);
 assert(files.length === 1);
 assert(files[0].path === "data.bin");
 assert(files[0].data.length === data.length);
-for (let i: f64 = 0; i < data.length; i++) {
+for (let i: number = 0; i < data.length; i++) {
   if (files[0].data[i] !== data[i]) { throw new Error("round trip differs at " + String(i)); }
 }
 
@@ -37,19 +37,19 @@ assert(verify(blob));
 
 let threw = false;
 try {
-  const bad: f64[] = blob.slice();
+  const bad: number[] = blob.slice();
   bad[64] = (bad[64] + 1) % 256;
   verify(bad);
 } catch (e) { threw = true; }
 assert(threw);
 
-const empty: f64[] = compress([], "empty");
+const empty: number[] = compress([], "empty");
 assert(extract(empty)[0].data.length === 0);
 
 // The block table reports what the archive holds: one record per block, raw
 // sizes summing to the file, and a known engine name.
 const infoBlocks = blocks(blob);
-let rawSum: f64 = 0;
+let rawSum: number = 0;
 for (const b of infoBlocks) {
   rawSum = rawSum + b.rawSize;
   assert(kindName(b.kind) !== "unknown");
@@ -61,11 +61,11 @@ assert(rawSum === data.length);
 // The multiplier keeps the product under 2^53: with 1103515245 the double
 // arithmetic loses the low bits and the sequence collapses to a short period
 // that LZ matches away.
-const skew: f64[] = [];
-let sx: f64 = 987654321;
-for (let i: f64 = 0; i < 64000; i++) {
+const skew: number[] = [];
+let sx: number = 987654321;
+for (let i: number = 0; i < 64000; i++) {
   sx = (sx * 1103515 + 12345) % 2147483648;
-  const r: f64 = Math.floor(sx / 65536) % 100;
+  const r: number = Math.floor(sx / 65536) % 100;
   if (r < 45) { skew.push(97); }
   else if (r < 70) { skew.push(98); }
   else if (r < 85) { skew.push(99); }
@@ -73,7 +73,7 @@ for (let i: f64 = 0; i < 64000; i++) {
   else if (r < 98) { skew.push(101); }
   else { skew.push(102); }
 }
-const skewBlob: f64[] = compress(skew, "skew.txt");
+const skewBlob: number[] = compress(skew, "skew.txt");
 const skewBlocks = blocks(skewBlob);
 assert(skewBlocks.length === 1);
 assert(skewBlocks[0].kind === 3);
@@ -83,27 +83,27 @@ assert(skewBlocks[0].encSize < skew.length);
 assert(verify(skewBlob));
 const skewOut = extract(skewBlob);
 assert(skewOut[0].data.length === skew.length);
-for (let i: f64 = 0; i < skew.length; i++) {
+for (let i: number = 0; i < skew.length; i++) {
   if (skewOut[0].data[i] !== skew[i]) { throw new Error("BWT archive differs at " + String(i)); }
 }
 
 // A flipped byte inside the BWT payload is refused, not decoded silently.
 let bwtBad: boolean = false;
 try {
-  const broken: f64[] = skewBlob.slice();
+  const broken: number[] = skewBlob.slice();
   broken[40] = (broken[40] + 1) % 256;
   verify(broken);
 } catch (e) { bwtBad = true; }
 assert(bwtBad);
 
 // Random bytes do not shrink under either engine, so the block is stored.
-const rnd: f64[] = [];
-let rx: f64 = 42;
-for (let i: f64 = 0; i < 4000; i++) {
+const rnd: number[] = [];
+let rx: number = 42;
+for (let i: number = 0; i < 4000; i++) {
   rx = (rx * 1103515245 + 12345) % 2147483648;
   rnd.push(Math.floor(rx / 65536) % 256);
 }
-const rndBlob: f64[] = compress(rnd, "rnd.bin");
+const rndBlob: number[] = compress(rnd, "rnd.bin");
 const rndBlocks = blocks(rndBlob);
 assert(rndBlocks.length === 1);
 assert(rndBlocks[0].kind === 1);
@@ -111,28 +111,28 @@ assert(kindName(rndBlocks[0].kind) === "store");
 assert(verify(rndBlob));
 
 // A non-ASCII path survives the index as UTF-8 bytes.
-const uniBlob: f64[] = compress([1, 2, 3], "caf\u00e9/\u65e5\u672c.txt");
+const uniBlob: number[] = compress([1, 2, 3], "caf\u00e9/\u65e5\u672c.txt");
 assert(list(uniBlob)[0].path === "caf\u00e9/\u65e5\u672c.txt");
 assert(extract(uniBlob)[0].path === "caf\u00e9/\u65e5\u672c.txt");
 
 // Multi-file archives: paths, modes and times round-trip, files sort by
 // (extension, path), and identical blocks are stored once across files.
-const big: f64[] = [];
-let bx: f64 = 12345;
-for (let i: f64 = 0; i < 300000; i++) {
+const big: number[] = [];
+let bx: number = 12345;
+for (let i: number = 0; i < 300000; i++) {
   bx = (bx * 1103515 + 12345) % 2147483648;
   big.push(Math.floor(bx / 65536) % 256);
 }
-const shifted: f64[] = [];
-for (let i: f64 = 0; i < 1000; i++) { shifted.push(9); }
-for (let i: f64 = 0; i < big.length; i++) { shifted.push(big[i]); }
+const shifted: number[] = [];
+for (let i: number = 0; i < 1000; i++) { shifted.push(9); }
+for (let i: number = 0; i < big.length; i++) { shifted.push(big[i]); }
 const f1: FileSpec = { path: "b.txt", data: big, mode: 420, mtime: 1700000000.5 };
 const f2: FileSpec = { path: "a.txt", data: big, mode: 384, mtime: 1600000000 };
 const f3: FileSpec = { path: "dir/c.bin", data: shifted, mode: 493, mtime: 1500000000 };
 const d1: DirSpec = { path: "dir", mode: 493, mtime: 1400000000 };
 const l1: LinkSpec = { path: "dir/link", target: "c.bin", mtime: 1300000000 };
 const tree: TreeSpec = { files: [f1, f2, f3], dirs: [d1], links: [l1] };
-const multi: f64[] = compressTree(tree);
+const multi: number[] = compressTree(tree);
 const infos = list(multi);
 assert(infos.length === 3);
 // sorted by extension then path: .bin before .txt, a.txt before b.txt
@@ -161,10 +161,10 @@ assert(out[1].path === "a.txt");
 assert(out[2].path === "b.txt");
 assert(out[1].mode === 384);
 assert(out[2].mtime === 1700000000.5);
-for (let i: f64 = 0; i < shifted.length; i++) {
+for (let i: number = 0; i < shifted.length; i++) {
   if (out[0].data[i] !== shifted[i]) { throw new Error("shifted file differs at " + String(i)); }
 }
-for (let i: f64 = 0; i < big.length; i++) {
+for (let i: number = 0; i < big.length; i++) {
   if (out[1].data[i] !== big[i]) { throw new Error("a.txt differs at " + String(i)); }
   if (out[2].data[i] !== big[i]) { throw new Error("b.txt differs at " + String(i)); }
 }
@@ -172,7 +172,7 @@ for (let i: f64 = 0; i < big.length; i++) {
 // original's second block: three of the six blocks are references.
 const mb = blocks(multi);
 assert(mb.length === 6);
-let refs: f64 = 0;
+let refs: number = 0;
 for (const blk of mb) {
   if (blk.kind === 4) {
     refs = refs + 1;
@@ -185,14 +185,14 @@ assert(verify(multi));
 
 // The same tree in another order gives the same archive: the index sorts.
 const tree2: TreeSpec = { files: [f3, f1, f2], dirs: [d1], links: [l1] };
-const multi2: f64[] = compressTree(tree2);
+const multi2: number[] = compressTree(tree2);
 assert(multi.length === multi2.length);
-for (let i: f64 = 0; i < multi.length; i++) {
+for (let i: number = 0; i < multi.length; i++) {
   if (multi[i] !== multi2[i]) { throw new Error("archive depends on input order at " + String(i)); }
 }
 
 // compressFiles is the files-only form of the same call.
-const two: f64[] = compressFiles([f2, f1]);
+const two: number[] = compressFiles([f2, f1]);
 assert(list(two).length === 2);
 assert(dirs(two).length === 0);
 assert(links(two).length === 0);
@@ -201,7 +201,7 @@ assert(verify(two));
 // The trailer's whole-content checksum is checked, not just each block.
 let trailerBad: boolean = false;
 try {
-  const broken: f64[] = multi.slice();
+  const broken: number[] = multi.slice();
   broken[broken.length - 1] = (broken[broken.length - 1] + 1) % 256;
   verify(broken);
 } catch (e) { trailerBad = true; }
@@ -216,19 +216,19 @@ assert(dflt.dedup === true);
 assert(dflt.level === 3);
 
 // Compressible prose: word text from a small LCG, 400 KB.
-const prose: f64[] = [];
-let px: f64 = 777;
+const prose: number[] = [];
+let px: number = 777;
 while (prose.length < 400000) {
   px = (px * 1103515 + 12345) % 2147483648;
   const w: string = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog"][Math.floor(px / 65536) % 8];
-  for (let i: f64 = 0; i < w.length; i++) { prose.push(w.charCodeAt(i)); }
+  for (let i: number = 0; i < w.length; i++) { prose.push(w.charCodeAt(i)); }
   prose.push(32);
 }
 const proseSpec: FileSpec = { path: "prose.txt", data: prose, mode: 420, mtime: 1 };
 const proseTree: TreeSpec = { files: [proseSpec], dirs: [], links: [] };
 
 const lzOpts: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 3 };
-const lzBlob: f64[] = compressTreeOpts(proseTree, lzOpts);
+const lzBlob: number[] = compressTreeOpts(proseTree, lzOpts);
 const lzBlocks = blocks(lzBlob);
 assert(lzBlocks.length >= 1);
 for (const blk of lzBlocks) {
@@ -238,12 +238,12 @@ assert(verify(lzBlob));
 const lzOut = extract(lzBlob);
 assert(lzOut.length === 1);
 assert(lzOut[0].data.length === prose.length);
-for (let i: f64 = 0; i < prose.length; i++) {
+for (let i: number = 0; i < prose.length; i++) {
   if (lzOut[0].data[i] !== prose[i]) { throw new Error("lz archive differs at " + String(i)); }
 }
 
 const bwtOpts: Options = { blockShift: 19, engine: ENGINE_BWT, dedup: true, level: 3 };
-const bwtBlob: f64[] = compressTreeOpts(proseTree, bwtOpts);
+const bwtBlob: number[] = compressTreeOpts(proseTree, bwtOpts);
 const bwtBlocks = blocks(bwtBlob);
 assert(bwtBlocks.length >= 1);
 for (const blk of bwtBlocks) {
@@ -252,12 +252,12 @@ for (const blk of bwtBlocks) {
 assert(verify(bwtBlob));
 const bwtOut = extract(bwtBlob);
 assert(bwtOut[0].data.length === prose.length);
-for (let i: f64 = 0; i < prose.length; i++) {
+for (let i: number = 0; i < prose.length; i++) {
   if (bwtOut[0].data[i] !== prose[i]) { throw new Error("bwt archive differs at " + String(i)); }
 }
 
 const storeOpts: Options = { blockShift: 19, engine: ENGINE_STORE, dedup: true, level: 3 };
-const storeBlob: f64[] = compressTreeOpts(proseTree, storeOpts);
+const storeBlob: number[] = compressTreeOpts(proseTree, storeOpts);
 const storeBlocks = blocks(storeBlob);
 for (const blk of storeBlocks) {
   assert(blk.kind === 1);
@@ -269,30 +269,30 @@ assert(storeBlob.length > bwtBlob.length);
 // A smaller block shift cuts the same file into more blocks, and the header
 // records the shift (clamped to 16..28).
 const s16Opts: Options = { blockShift: 16, engine: ENGINE_LZ, dedup: true, level: 3 };
-const s16Blob: f64[] = compressTreeOpts(proseTree, s16Opts);
+const s16Blob: number[] = compressTreeOpts(proseTree, s16Opts);
 assert(s16Blob[7] === 16);
 const s16Blocks = blocks(s16Blob);
 assert(s16Blocks.length > lzBlocks.length);
 assert(verify(s16Blob));
 const s16Out = extract(s16Blob);
 assert(s16Out[0].data.length === prose.length);
-for (let i: f64 = 0; i < prose.length; i++) {
+for (let i: number = 0; i < prose.length; i++) {
   if (s16Out[0].data[i] !== prose[i]) { throw new Error("shift-16 archive differs at " + String(i)); }
 }
 const sLowOpts: Options = { blockShift: 4, engine: ENGINE_STORE, dedup: true, level: 3 };
-const sLowBlob: f64[] = compressTreeOpts(proseTree, sLowOpts);
+const sLowBlob: number[] = compressTreeOpts(proseTree, sLowOpts);
 assert(sLowBlob[7] === 16);
 const sHighOpts: Options = { blockShift: 40, engine: ENGINE_STORE, dedup: true, level: 3 };
-const sHighBlob: f64[] = compressTreeOpts(proseTree, sHighOpts);
+const sHighBlob: number[] = compressTreeOpts(proseTree, sHighOpts);
 assert(sHighBlob[7] === 28);
 
 // No dedup: the repeated file and the shifted copy are stored again, so no
 // block is a reference and the archive is larger.
 const noDedupOpts: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: false, level: 3 };
-const noDedupBlob: f64[] = compressTreeOpts(tree, noDedupOpts);
+const noDedupBlob: number[] = compressTreeOpts(tree, noDedupOpts);
 const ndBlocks = blocks(noDedupBlob);
 assert(ndBlocks.length === 6);
-let ndRefs: f64 = 0;
+let ndRefs: number = 0;
 for (const blk of ndBlocks) {
   if (blk.kind === 4) { ndRefs = ndRefs + 1; }
 }
@@ -301,7 +301,7 @@ assert(noDedupBlob.length > multi.length);
 assert(verify(noDedupBlob));
 const ndOut = extract(noDedupBlob);
 assert(ndOut.length === 3);
-for (let i: f64 = 0; i < big.length; i++) {
+for (let i: number = 0; i < big.length; i++) {
   if (ndOut[2].data[i] !== big[i]) { throw new Error("no-dedup archive differs at " + String(i)); }
 }
 
@@ -316,17 +316,17 @@ assert(badEngine);
 // The LZ level scales the search effort: every level 1..9 round-trips the
 // same bytes, level 3 is the default parse, higher levels are never larger on
 // the prose, and out-of-range levels clamp to 1 and 9.
-let lvl1Len: f64 = 0;
-let lvl3Len: f64 = 0;
-let lvl9Len: f64 = 0;
-for (let lv: f64 = 1; lv <= 9; lv++) {
+let lvl1Len: number = 0;
+let lvl3Len: number = 0;
+let lvl9Len: number = 0;
+for (let lv: number = 1; lv <= 9; lv++) {
   const lo: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: lv };
-  const lb: f64[] = compressTreeOpts(proseTree, lo);
+  const lb: number[] = compressTreeOpts(proseTree, lo);
   assert(verify(lb));
   const lout = extract(lb);
   assert(lout.length === 1);
   assert(lout[0].data.length === prose.length);
-  for (let i: f64 = 0; i < prose.length; i++) {
+  for (let i: number = 0; i < prose.length; i++) {
     if (lout[0].data[i] !== prose[i]) { throw new Error("level " + String(lv) + " differs at " + String(i)); }
   }
   if (lv === 1) { lvl1Len = lb.length; }
@@ -338,39 +338,39 @@ assert(lvl3Len <= lvl1Len);
 
 const lvl3a: Options = { blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 };
 const lvlDflt: Options = defaultOptions();
-const a3: f64[] = compressTreeOpts(proseTree, lvl3a);
-const aD: f64[] = compressTreeOpts(proseTree, lvlDflt);
+const a3: number[] = compressTreeOpts(proseTree, lvl3a);
+const aD: number[] = compressTreeOpts(proseTree, lvlDflt);
 assert(a3.length === aD.length);
-for (let i: f64 = 0; i < a3.length; i++) {
+for (let i: number = 0; i < a3.length; i++) {
   if (a3[i] !== aD[i]) { throw new Error("level 3 differs from the default at " + String(i)); }
 }
 
 const lvl0: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 0 };
 const lvl1: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 1 };
-const b0: f64[] = compressTreeOpts(proseTree, lvl0);
-const b1: f64[] = compressTreeOpts(proseTree, lvl1);
+const b0: number[] = compressTreeOpts(proseTree, lvl0);
+const b1: number[] = compressTreeOpts(proseTree, lvl1);
 assert(b0.length === b1.length);
-for (let i: f64 = 0; i < b0.length; i++) {
+for (let i: number = 0; i < b0.length; i++) {
   if (b0[i] !== b1[i]) { throw new Error("level 0 differs from level 1 at " + String(i)); }
 }
 const lvl40: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 40 };
 const lvl9: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 9 };
-const b40: f64[] = compressTreeOpts(proseTree, lvl40);
-const b9: f64[] = compressTreeOpts(proseTree, lvl9);
+const b40: number[] = compressTreeOpts(proseTree, lvl40);
+const b9: number[] = compressTreeOpts(proseTree, lvl9);
 assert(b40.length === b9.length);
-for (let i: f64 = 0; i < b40.length; i++) {
+for (let i: number = 0; i < b40.length; i++) {
   if (b40[i] !== b9[i]) { throw new Error("level 40 differs from level 9 at " + String(i)); }
 }
 
 // The progress callback: tick gets the content bytes coded so far and the
 // total the files hold, monotone, ending at the total, and the archive is
 // byte-identical to the plain call's.
-let pticks: f64 = 0;
-let plastDone: f64 = -1;
-let plastTotal: f64 = -1;
+let pticks: number = 0;
+let plastDone: number = -1;
+let plastTotal: number = -1;
 let pmono: boolean = true;
 const pOpts: Options = { blockShift: 19, engine: ENGINE_LZ, dedup: true, level: 3 };
-const pBlob: f64[] = compressTreeProgress(proseTree, pOpts, (done: f64, tot: f64): void => {
+const pBlob: number[] = compressTreeProgress(proseTree, pOpts, (done: number, tot: number): void => {
   pticks = pticks + 1;
   if (done < plastDone) { pmono = false; }
   plastDone = done;
@@ -380,16 +380,16 @@ assert(pticks >= 1);
 assert(pmono);
 assert(plastDone === prose.length);
 assert(plastTotal === prose.length);
-const lzPlain: f64[] = compressTreeOpts(proseTree, pOpts);
+const lzPlain: number[] = compressTreeOpts(proseTree, pOpts);
 assert(pBlob.length === lzPlain.length);
-for (let i: f64 = 0; i < pBlob.length; i++) {
+for (let i: number = 0; i < pBlob.length; i++) {
   if (pBlob[i] !== lzPlain[i]) { throw new Error("progress archive differs at " + String(i)); }
 }
 
 // The total is the sum of every file's bytes, and the last tick has all of it.
-let mtDone: f64 = 0;
-let mtTotal: f64 = 0;
-const mtBlob: f64[] = compressTreeProgress(tree, pOpts, (done: f64, tot: f64): void => {
+let mtDone: number = 0;
+let mtTotal: number = 0;
+const mtBlob: number[] = compressTreeProgress(tree, pOpts, (done: number, tot: number): void => {
   mtDone = done;
   mtTotal = tot;
 });
@@ -398,7 +398,7 @@ assert(mtTotal === big.length * 2 + shifted.length);
 assert(verify(mtBlob));
 
 // compressFilesOpts is the files-only form with options.
-const filesLz: f64[] = compressFilesOpts([f2, f1], lzOpts);
+const filesLz: number[] = compressFilesOpts([f2, f1], lzOpts);
 assert(list(filesLz).length === 2);
 assert(verify(filesLz));
 
@@ -430,13 +430,13 @@ const selOut = extractSelected(multi, ["dir"]);
 assert(selOut.length === 1);
 assert(selOut[0].path === "dir/c.bin");
 assert(selOut[0].data.length === shifted.length);
-for (let i: f64 = 0; i < shifted.length; i++) {
+for (let i: number = 0; i < shifted.length; i++) {
   if (selOut[0].data[i] !== shifted[i]) { throw new Error("selected file differs at " + String(i)); }
 }
 const selOut2 = extractSelected(multi, ["a.txt"]);
 assert(selOut2.length === 1);
 assert(selOut2[0].path === "a.txt");
-for (let i: f64 = 0; i < big.length; i++) {
+for (let i: number = 0; i < big.length; i++) {
   if (selOut2[0].data[i] !== big[i]) { throw new Error("selected a.txt differs at " + String(i)); }
 }
 assert(extractSelected(multi, ["nope"]).length === 0);
@@ -449,7 +449,7 @@ const ownedDir: DirSpec = { path: "d", mode: 493, mtime: 1001, uid: 1000, gid: 1
 const ownedLink: LinkSpec = { path: "d/l", target: "own.txt", mtime: 1002, uid: 1000, gid: 100 };
 const ownedHard: HardSpec = { path: "d/hard.txt", target: "own.txt" };
 const ownedTree: TreeSpec = { files: [ownedFile], dirs: [ownedDir], links: [ownedLink], hard: [ownedHard] };
-const ownedBlob: f64[] = compressTree(ownedTree);
+const ownedBlob: number[] = compressTree(ownedTree);
 assert(verify(ownedBlob));
 const ownedList = list(ownedBlob);
 assert(ownedList.length === 1);
@@ -475,7 +475,7 @@ assert(ownedOut[0].gid === 100);
 assert(ownedOut[0].data.length === 4);
 // An archive with no ownership in its tree records -1, and the index still
 // reads back.
-const bareBlob: f64[] = compress([9, 8, 7], "bare.bin");
+const bareBlob: number[] = compress([9, 8, 7], "bare.bin");
 assert(list(bareBlob)[0].uid === -1);
 assert(list(bareBlob)[0].gid === -1);
 assert(hardLinks(bareBlob).length === 0);
@@ -490,7 +490,7 @@ assert(chk.files === 3);
 assert(chk.blocks === 6);
 assert(chk.fault === "");
 
-const corrupt: f64[] = multi.slice();
+const corrupt: number[] = multi.slice();
 corrupt[40] = (corrupt[40] + 1) % 256;
 const badChk = checkArchive(corrupt);
 assert(!badChk.ok);
@@ -501,12 +501,12 @@ for (const fi of list(multi)) {
 }
 assert(namedFile);
 
-const cut: f64[] = multi.slice(0, multi.length - 10);
+const cut: number[] = multi.slice(0, multi.length - 10);
 const cutChk = checkArchive(cut);
 assert(!cutChk.ok);
 assert(cutChk.fault.indexOf("index: ") === 0);
 
-const badTrailer: f64[] = multi.slice();
+const badTrailer: number[] = multi.slice();
 badTrailer[badTrailer.length - 1] = (badTrailer[badTrailer.length - 1] + 1) % 256;
 const trailerChk = checkArchive(badTrailer);
 assert(!trailerChk.ok);
