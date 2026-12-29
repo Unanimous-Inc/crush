@@ -84,9 +84,13 @@ too.
 
 ## Build and run
 
-A Tandem compiler built from main: this tree uses the `f64` type name and the
-explicit receiver parameter (`self: C`) that main carries and v4.14 ships. The
-4.13.0 release binary predates both and cannot build it.
+A Tandem compiler: the tree is written in the 4.13.0 dialect (`number`, `this`
+as the receiver, no explicit receiver parameter), so the released Tandem 4.13.0
+builds it and `package.tdm` names `compiler = "4.13.0"`. The compiler installs
+in one line (`curl -fsSL
+https://raw.githubusercontent.com/Unanimous-Inc/tandem/main/install.sh | sh`)
+or from the [tandem 4.13.0 release](https://github.com/Unanimous-Inc/tandem/releases/tag/v4.13.0);
+tandem main builds the same tree.
 
 ```sh
 make            # tandem build src/main.tdm -o bin/crush
@@ -135,24 +139,24 @@ import { compress, extract, list, verify } from "crush";
 
 | call | answers |
 |---|---|
-| `compress(data: f64[], name: string): f64[]` | a `.cr` archive holding one file called `name` |
-| `compressFiles(files: FileSpec[]): f64[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
-| `compressTree(tree: TreeSpec): f64[]` | one archive holding `{ files, dirs, links }` with modes and times |
-| `compressTreeOpts(tree: TreeSpec, opts: Options): f64[]` | the same with `{ blockShift, engine, dedup, level }`; `compressFilesOpts` is the files-only form |
-| `compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: f64, total: f64) => void): f64[]` | the same, calling `tick(codedBytes, totalBytes)` after every block; the archive is byte-identical |
+| `compress(data: number[], name: string): number[]` | a `.cr` archive holding one file called `name` |
+| `compressFiles(files: FileSpec[]): number[]` | one archive holding several files, each `{ path, data, mode, mtime }` |
+| `compressTree(tree: TreeSpec): number[]` | one archive holding `{ files, dirs, links }` with modes and times |
+| `compressTreeOpts(tree: TreeSpec, opts: Options): number[]` | the same with `{ blockShift, engine, dedup, level }`; `compressFilesOpts` is the files-only form |
+| `compressTreeProgress(tree: TreeSpec, opts: Options, tick: (done: number, total: number) => void): number[]` | the same, calling `tick(codedBytes, totalBytes)` after every block; the archive is byte-identical |
 | `defaultOptions(): Options` | `{ blockShift: 19, engine: ENGINE_AUTO, dedup: true, level: 3 }`; the engine ids are `ENGINE_AUTO`, `ENGINE_STORE`, `ENGINE_LZ`, `ENGINE_BWT` |
-| `extract(blob: f64[]): Entry[]` | `{ path, data, mode, mtime, uid, gid }` for every file, checksums and sizes verified |
-| `list(blob: f64[]): FileInfo[]` | `{ path, size, mode, mtime, uid, gid }` for every file, without decoding a block |
+| `extract(blob: number[]): Entry[]` | `{ path, data, mode, mtime, uid, gid }` for every file, checksums and sizes verified |
+| `list(blob: number[]): FileInfo[]` | `{ path, size, mode, mtime, uid, gid }` for every file, without decoding a block |
 | `matches(path: string, filters: string[]): boolean` | whether a path matches a filter: the same path, or a folder prefix (`dir` or `dir/` matches `dir/a` and `dir/sub/b`, not `dir2/a`); `.` or `""` matches everything |
-| `listSelected(blob: f64[], filters: string[]): FileInfo[]` | the files matching the filters, without decoding a block |
-| `extractSelected(blob: f64[], filters: string[]): Entry[]` | the files matching the filters, decoding only their blocks |
-| `dirs(blob: f64[]): DirInfo[]` | `{ path, mode, mtime, uid, gid }` for every directory |
-| `links(blob: f64[]): LinkInfo[]` | `{ path, target, mtime, uid, gid }` for every symlink |
-| `hardLinks(blob: f64[]): HardInfo[]` | `{ path, target }` for every hard link: a second name for the file stored under `target` |
-| `verify(blob: f64[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
-| `checkArchive(blob: f64[]): Check` | `{ ok, files, blocks, fault }` without extracting: every block's CRC and length, each file's size against its blocks, the trailer; `fault` names the first bad entry (`block 3 (src/a.txt): crc mismatch`, `trailer: ...`, `index: ...`) |
-| `blocks(blob: f64[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
-| `kindName(kind: f64): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
+| `listSelected(blob: number[], filters: string[]): FileInfo[]` | the files matching the filters, without decoding a block |
+| `extractSelected(blob: number[], filters: string[]): Entry[]` | the files matching the filters, decoding only their blocks |
+| `dirs(blob: number[]): DirInfo[]` | `{ path, mode, mtime, uid, gid }` for every directory |
+| `links(blob: number[]): LinkInfo[]` | `{ path, target, mtime, uid, gid }` for every symlink |
+| `hardLinks(blob: number[]): HardInfo[]` | `{ path, target }` for every hard link: a second name for the file stored under `target` |
+| `verify(blob: number[]): boolean` | decodes every block, checks each CRC and the trailer's content length and CRC; throws on a damaged archive |
+| `checkArchive(blob: number[]): Check` | `{ ok, files, blocks, fault }` without extracting: every block's CRC and length, each file's size against its blocks, the trailer; `fault` names the first bad entry (`block 3 (src/a.txt): crc mismatch`, `trailer: ...`, `index: ...`) |
+| `blocks(blob: number[]): BlockInfo[]` | `{ kind, rawSize, encSize, target }` for every block record, in file order |
+| `kindName(kind: number): string` | the engine name for a block kind: `store`, `lz`, `bwt`, `dup` |
 
 `mtime` is a double in seconds since the Unix epoch; `mode` is the permission
 bits (`st_mode & 0o7777`); `uid` and `gid` are -1 when the archive does not
