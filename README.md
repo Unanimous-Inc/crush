@@ -11,7 +11,7 @@ That branch does not build as committed; the tandem BWT stream is pinned
 against an independent Python port instead (see
 [docs/FORMAT.md](docs/FORMAT.md#bwt-payload)).
 
-Version 0.3.0.
+Version 0.3.1.
 
 ## Install
 
@@ -28,28 +28,28 @@ release's `SHA256SUMS`, puts `crush` in `$CRUSH_PREFIX/bin` (default
 prefix is not on it. A named release and a system-wide prefix:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_VERSION=0.3.0 sh
+curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_VERSION=0.3.1 sh
 curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_PREFIX=/usr/local sh
 ```
 
 The same script travels with each release, so a pinned release can be installed
 from its own copy:
-`https://github.com/Unanimous-Inc/crush/releases/download/v0.3.0/install.sh`.
+`https://github.com/Unanimous-Inc/crush/releases/download/v0.3.1/install.sh`.
 
 By hand: download the tarball for the machine (os `linux` or `macos`, arch
 `x86_64` or `arm64`) and `SHA256SUMS` from the release, check the tarball
 against the sums, untar it and put the `crush` inside on the PATH.
 
 ```sh
-base=https://github.com/Unanimous-Inc/crush/releases/download/v0.3.0
-curl -fsSL -O "$base/crush-0.3.0-linux-x86_64.tar.gz" -O "$base/SHA256SUMS"
+base=https://github.com/Unanimous-Inc/crush/releases/download/v0.3.1
+curl -fsSL -O "$base/crush-0.3.1-linux-x86_64.tar.gz" -O "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf crush-0.3.0-linux-x86_64.tar.gz
+tar -xzf crush-0.3.1-linux-x86_64.tar.gz
 install -m 755 crush ~/.local/bin/crush
-crush --version    # crush 0.3.0
+crush --version    # crush 0.3.1
 ```
 
-`CRUSH_TARBALL=/path/to/crush-0.3.0-linux-x86_64.tar.gz CRUSH_SUMS=/path/to/SHA256SUMS sh install.sh`
+`CRUSH_TARBALL=/path/to/crush-0.3.1-linux-x86_64.tar.gz CRUSH_SUMS=/path/to/SHA256SUMS sh install.sh`
 installs from a tarball already on disk, checking it against the sums when they
 are given.
 
@@ -117,7 +117,7 @@ Flags:
 | `-q` | print no summary lines |
 | `-p`, `--progress` | with `a`: a progress line on stderr (rewritten on a terminal, one line every 5 s on a pipe) |
 | `-h`, `--help` | print the usage |
-| `--version` | print the version (`crush 0.3.0`) |
+| `--version` | print the version (`crush 0.3.1`) |
 | `-` | as a path: the standard input for `a`, `x`, `l`, `t`, `z`; `-o -` writes to the standard output |
 | `--` | the rest of the arguments are paths, even if they start with `-` |
 | `--engine NAME` | `auto` (default: the smaller of LZ and BWT per block), `lz`, `bwt` or `store` |
@@ -388,7 +388,7 @@ gives the same parse the engine had before the flag existed.
 3 reps, load 7.9-9.3 (user time is the median):
 
 ```
-crush 0.3.0
+crush 0.3.1
 cpu        Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz
 cores      4
 memory     16.5 GB total, 3.6 GB free

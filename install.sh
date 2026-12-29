@@ -2,7 +2,7 @@
 # Install crush: put the release binary for this machine on the PATH.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_VERSION=0.3.0 sh
+#   curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_VERSION=0.3.1 sh
 #
 # The install line reads this script from the repository and runs it; it
 # downloads the release tarball for the machine (Linux x86_64, macOS arm64,
