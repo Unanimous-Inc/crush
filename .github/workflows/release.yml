@@ -25,10 +25,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The tandem compiler that builds crush comes from tandem's main branch: the
-  # tree uses the f64 type name and the explicit receiver, which the 4.13.0
-  # release predates.
-  TANDEM_REPO: https://github.com/Unanimous-Inc/tandem.git
+  # The compiler the tree is written against: the released Tandem 4.13.0, the
+  # version package.tdm names.
+  TANDEM_VERSION: 4.13.0
 
 jobs:
   preflight:
@@ -127,17 +126,19 @@ jobs:
             clang-18 lld-18 llvm-18
           sudo apt-get install -y -qq libsqlite3-0 libzstd1 liblzma5 || true
 
-      - name: Build the tandem compiler from main
+      - name: Install the Tandem compiler
         run: |
           set -euo pipefail
-          git clone --depth 1 "$TANDEM_REPO" "$RUNNER_TEMP/tandem"
-          sha=$(git -C "$RUNNER_TEMP/tandem" rev-parse HEAD)
-          echo "compiler: tandem $sha"
-          make -C "$RUNNER_TEMP/tandem" -j"$(nproc)"
-          "$RUNNER_TEMP/tandem/bin/tandem" --version
+          base="https://github.com/Unanimous-Inc/tandem/releases/download/v${TANDEM_VERSION}"
+          name="tandem-${TANDEM_VERSION}-linux-x86_64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/tandem"
+          curl -fsSL -o "$RUNNER_TEMP/$name" "$base/$name"
+          curl -fsSL -o "$RUNNER_TEMP/SHA256SUMS" "$base/SHA256SUMS"
+          ( cd "$RUNNER_TEMP" && grep -F "./${name}" SHA256SUMS > sums.txt && sha256sum -c sums.txt )
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/tandem"
+          "$RUNNER_TEMP/tandem/bin/tandem" --version | tee "$RUNNER_TEMP/compiler.txt"
           echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
           echo "PATH=$RUNNER_TEMP/tandem/bin:$PATH" >> "$GITHUB_ENV"
-          echo "TANDEM_SHA=$sha" >> "$GITHUB_ENV"
 
       - name: Build crush
         run: |
@@ -165,12 +166,11 @@ jobs:
           packaging/package.sh bin/crush dist
           ls -la dist
 
-      - name: Record the compiler commit
+      - name: Record the compiler version
         run: |
           set -euo pipefail
-          echo "${TANDEM_SHA}" > dist/tandem-sha.txt
-          "$TANDEM" --version | tee -a dist/tandem-sha.txt
-          cat dist/tandem-sha.txt
+          "$TANDEM" --version > dist/tandem-version.txt
+          cat dist/tandem-version.txt
 
       - name: Package for loki
         run: |
@@ -186,7 +186,7 @@ jobs:
           path: |
             dist/crush-*-linux-x86_64.tar.gz
             dist/crush-[0-9]*.tar.gz
-            dist/tandem-sha.txt
+            dist/tandem-version.txt
           if-no-files-found: error
 
   macos:
@@ -218,16 +218,18 @@ jobs:
           sw_vers
           cc --version | head -2
 
-      - name: Build the tandem compiler from main
+      - name: Install the Tandem compiler
         run: |
           set -euo pipefail
-          git clone --depth 1 "$TANDEM_REPO" "$RUNNER_TEMP/tandem"
-          sha=$(git -C "$RUNNER_TEMP/tandem" rev-parse HEAD)
-          echo "compiler: tandem $sha"
-          make -C "$RUNNER_TEMP/tandem" -j2
-          "$RUNNER_TEMP/tandem/bin/tandem" --version
+          base="https://github.com/Unanimous-Inc/tandem/releases/download/v${TANDEM_VERSION}"
+          name="tandem-${TANDEM_VERSION}-macos-${CRUSH_ARCH}.tar.gz"
+          mkdir -p "$RUNNER_TEMP/tandem"
+          curl -fsSL -o "$RUNNER_TEMP/$name" "$base/$name"
+          curl -fsSL -o "$RUNNER_TEMP/SHA256SUMS" "$base/SHA256SUMS"
+          ( cd "$RUNNER_TEMP" && grep -F "./${name}" SHA256SUMS > sums.txt && shasum -a 256 -c sums.txt )
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/tandem"
+          "$RUNNER_TEMP/tandem/bin/tandem" --version | tee "$RUNNER_TEMP/compiler.txt"
           echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
-          echo "TANDEM_SHA=$sha" >> "$GITHUB_ENV"
 
       - name: Build crush
         run: |
@@ -323,7 +325,7 @@ jobs:
             echo ""
             echo "The loki package is \`crush-${VERSION}.tar.gz\`: \`loki install crush@${VERSION}\`."
             echo ""
-            echo "Built with tandem \`$(head -1 dist/tandem-sha.txt)\`."
+            echo "Built with \`$(head -1 dist/tandem-version.txt)\`."
             echo ""
             echo '```'
             cat dist/SHA256SUMS
