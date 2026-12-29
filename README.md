@@ -77,7 +77,10 @@ the tag is on `main` and unreleased, builds the three binaries, checks each one
 answers `--version`, `--help` and `info` and round-trips a file before
 packaging, and publishes the tarballs with `SHA256SUMS` and `install.sh`.
 `tests/install.sh` runs the packaging and the installer into a temporary prefix
-and `tests/loki-package.sh` checks the package layout and manifest.
+and `tests/loki-package.sh` checks the package layout and manifest. Each build
+job prints the tandem commit it built the compiler from (and the Linux job
+attaches it beside the artifacts), so the release notes name the compiler commit
+too.
 
 ## Build and run
 
