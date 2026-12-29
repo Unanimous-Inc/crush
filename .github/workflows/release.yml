@@ -186,6 +186,7 @@ jobs:
           path: |
             dist/crush-*-linux-x86_64.tar.gz
             dist/crush-[0-9]*.tar.gz
+            dist/tandem-sha.txt
           if-no-files-found: error
 
   macos:
