@@ -11,7 +11,7 @@ That branch does not build as committed; the tandem BWT stream is pinned
 against an independent Python port instead (see
 [docs/FORMAT.md](docs/FORMAT.md#bwt-payload)).
 
-Version 0.2.0.
+Version 0.3.0.
 
 ## Install
 
@@ -110,7 +110,7 @@ Flags:
 | `-q` | print no summary lines |
 | `-p`, `--progress` | with `a`: a progress line on stderr (rewritten on a terminal, one line every 5 s on a pipe) |
 | `-h`, `--help` | print the usage |
-| `--version` | print the version (`crush 0.2.0`) |
+| `--version` | print the version (`crush 0.3.0`) |
 | `-` | as a path: the standard input for `a`, `x`, `l`, `t`, `z`; `-o -` writes to the standard output |
 | `--` | the rest of the arguments are paths, even if they start with `-` |
 | `--engine NAME` | `auto` (default: the smaller of LZ and BWT per block), `lz`, `bwt` or `store` |
@@ -378,7 +378,7 @@ gives the same parse the engine had before the flag existed.
 3 reps, load 7.9-9.3 (user time is the median):
 
 ```
-crush 0.2.0
+crush 0.3.0
 cpu        Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz
 cores      4
 memory     16.5 GB total, 3.6 GB free
