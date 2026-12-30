@@ -1,10 +1,9 @@
 name: Release
 
-# A release starts from a tag: pushing vX.Y.Z builds the crush binary for
-# Linux x86-64 and for macOS on both architectures, checks each binary before
-# it is uploaded, and publishes them with a checksum file and install.sh.
-# workflow_dispatch re-runs an existing tag. The tag is the version: VERSION at
-# that tag must say the same thing.
+# A release starts from a tag: pushing vX.Y.Z builds crush with the released
+# Tandem 4.13.0, checks the binary before the package is cut, and publishes the
+# loki package crush-<version>.tar.gz. workflow_dispatch re-runs an existing
+# tag. The tag is the version: VERSION at that tag must say the same thing.
 
 on:
   push:
@@ -104,8 +103,8 @@ jobs:
             exit 1
           fi
 
-  linux:
-    name: Linux x86_64
+  package:
+    name: Package
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -117,14 +116,6 @@ jobs:
         with:
           ref: refs/tags/${{ needs.preflight.outputs.tag }}
           persist-credentials: false
-
-      - name: Install a C toolchain for tandem
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            clang-18 lld-18 llvm-18
-          sudo apt-get install -y -qq libsqlite3-0 libzstd1 liblzma5 || true
 
       - name: Install the Tandem compiler
         run: |
@@ -142,7 +133,6 @@ jobs:
           echo "compiler binary: $bin"
           "$bin" --version | tee "$RUNNER_TEMP/compiler.txt"
           echo "TANDEM=$bin" >> "$GITHUB_ENV"
-          echo "PATH=$RUNNER_TEMP/tandem/bin:$PATH" >> "$GITHUB_ENV"
 
       - name: Build crush
         run: |
@@ -150,7 +140,7 @@ jobs:
           make TANDEM="$TANDEM" build
           ./bin/crush --version
 
-      - name: The binary must answer before it is packaged
+      - name: The binary must answer before the package is cut
         run: |
           set -euo pipefail
           out=$(./bin/crush --version)
@@ -164,11 +154,14 @@ jobs:
           ./bin/crush x "$work/in.cr" -o "$work/out" -q
           cmp "$work/in.txt" "$work/out/in.txt"
 
-      - name: Package
+      - name: Package for loki
         run: |
           set -euo pipefail
-          packaging/package.sh bin/crush dist
+          packaging/loki-package.sh dist
+          "$TANDEM" --version > dist/compiler.txt
           ls -la dist
+          tar -tzf "dist/crush-${VERSION}.tar.gz" | awk -F/ '{print $1}' | sort -u
+          cat dist/compiler.txt
 
       - name: Record the compiler version
         run: |
@@ -176,106 +169,18 @@ jobs:
           "$TANDEM" --version > dist/tandem-version.txt
           cat dist/tandem-version.txt
 
-      - name: Package for loki
-        run: |
-          set -euo pipefail
-          packaging/loki-package.sh dist
-          ls -la dist
-          tar -tzf "dist/crush-${VERSION}.tar.gz" | awk -F/ '{print $1}' | sort -u
-
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: crush-linux-x86_64
+          name: crush-loki-package
           path: |
-            dist/crush-*-linux-x86_64.tar.gz
             dist/crush-[0-9]*.tar.gz
             dist/tandem-version.txt
           if-no-files-found: error
 
-  macos:
-    name: macOS (${{ matrix.arch }})
-    needs: preflight
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: macos-15-intel
-          - arch: arm64
-            runner: macos-15
-    env:
-      VERSION: ${{ needs.preflight.outputs.version }}
-      CRUSH_ARCH: ${{ matrix.arch }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: refs/tags/${{ needs.preflight.outputs.tag }}
-          persist-credentials: false
-
-      - name: Host
-        run: |
-          uname -m
-          sw_vers
-          cc --version | head -2
-
-      - name: Install the Tandem compiler
-        run: |
-          set -euo pipefail
-          base="https://github.com/Unanimous-Inc/tandem/releases/download/v${TANDEM_VERSION}"
-          name="tandem-${TANDEM_VERSION}-macos-${CRUSH_ARCH}.tar.gz"
-          mkdir -p "$RUNNER_TEMP/tandem"
-          curl -fsSL -o "$RUNNER_TEMP/$name" "$base/$name"
-          curl -fsSL -o "$RUNNER_TEMP/SHA256SUMS" "$base/SHA256SUMS"
-          ( cd "$RUNNER_TEMP" && grep -F "./${name}" SHA256SUMS > sums.txt && shasum -a 256 -c sums.txt )
-          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/tandem"
-          # the Linux tarball carries bin/tandem, the macOS one tandem at its root
-          bin="$RUNNER_TEMP/tandem/bin/tandem"
-          [ -x "$bin" ] || bin="$RUNNER_TEMP/tandem/tandem"
-          [ -x "$bin" ] || { echo "::error::no tandem binary in $name"; exit 1; }
-          echo "compiler binary: $bin"
-          "$bin" --version | tee "$RUNNER_TEMP/compiler.txt"
-          echo "TANDEM=$bin" >> "$GITHUB_ENV"
-
-      - name: Build crush
-        run: |
-          set -euo pipefail
-          make TANDEM="$TANDEM" build
-          file bin/crush
-
-      - name: The binary must answer before it is packaged
-        run: |
-          set -euo pipefail
-          out=$(./bin/crush --version)
-          [ "$out" = "crush ${VERSION}" ] || { echo "::error::--version printed '${out}'"; exit 1; }
-          ./bin/crush --help | grep -q 'crush info'
-          ./bin/crush info | grep -q "^crush ${VERSION}$"
-          work=$(mktemp -d)
-          printf 'hello crush\n' > "$work/in.txt"
-          ./bin/crush a "$work/in.txt" -o "$work/in.cr" -q
-          ./bin/crush t "$work/in.cr" -q
-          ./bin/crush x "$work/in.cr" -o "$work/out" -q
-          cmp "$work/in.txt" "$work/out/in.txt"
-
-      - name: Package
-        run: |
-          set -euo pipefail
-          CRUSH_OS=macos packaging/package.sh bin/crush dist
-          ls -la dist
-
-      - name: Upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: crush-macos-${{ matrix.arch }}
-          path: dist/crush-*-macos-${{ matrix.arch }}.tar.gz
-          if-no-files-found: error
-
   publish:
     name: Publish
-    needs: [preflight, linux, macos]
+    needs: [preflight, package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -296,20 +201,13 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Checksums
+      - name: The package is the release
         run: |
           set -euo pipefail
-          cd dist
-          ls -l ./*.tar.gz
-          sha256sum ./*.tar.gz | sed "s#  \\./#  #" > SHA256SUMS
-          sha256sum --check --strict SHA256SUMS
-          cat SHA256SUMS
-
-      - name: The installer travels with the release
-        run: |
-          set -euo pipefail
-          install -m 755 install.sh dist/install.sh
-          sh -n dist/install.sh
+          ls -l dist
+          [ -f "dist/crush-${VERSION}.tar.gz" ]
+          sha256sum "dist/crush-${VERSION}.tar.gz"
+          tar -tzf "dist/crush-${VERSION}.tar.gz" | head -3
 
       - name: Release notes
         run: |
@@ -317,27 +215,19 @@ jobs:
           {
             echo "crush ${VERSION}: a lossless compressor written in tandem."
             echo ""
-            echo "| file | for |"
-            echo "| --- | --- |"
-            echo "| \`crush-${VERSION}-linux-x86_64.tar.gz\` | Linux x86-64 |"
-            echo "| \`crush-${VERSION}-macos-arm64.tar.gz\` | Apple silicon Macs |"
-            echo "| \`crush-${VERSION}-macos-x86_64.tar.gz\` | Intel Macs |"
-            echo "| \`crush-${VERSION}.tar.gz\` | the loki package (source) |"
-            echo ""
-            echo "Install with:"
+            echo "Install with loki, from the catalog:"
             echo ""
             echo '```'
-            echo "curl -fsSL https://github.com/Unanimous-Inc/crush/releases/latest/download/install.sh | sh"
+            echo "loki install crush"
+            echo "loki install --global crush   # the same, plus crush on \$LOKI_PREFIX/bin"
             echo '```'
             echo ""
-            echo "or unpack the tarball for your machine and put \`crush\` on your PATH. \`SHA256SUMS\` covers every tarball."
-            echo ""
-            echo "The loki package is \`crush-${VERSION}.tar.gz\`: \`loki install crush@${VERSION}\`."
+            echo "This release carries one asset, \`crush-${VERSION}.tar.gz\`: the loki package (\`package.tdm\`, \`loki.toon\`, \`src/\`, \`tests/\`), which is what the catalog holds."
             echo ""
             echo "Built with \`$(head -1 dist/tandem-version.txt)\`."
             echo ""
             echo '```'
-            cat dist/SHA256SUMS
+            sha256sum "dist/crush-${VERSION}.tar.gz"
             echo '```'
           } > dist/RELEASE-NOTES.md
           cat dist/RELEASE-NOTES.md
@@ -348,9 +238,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$TAG" \
-            dist/crush-*.tar.gz \
-            dist/SHA256SUMS \
-            dist/install.sh \
+            "dist/crush-${VERSION}.tar.gz" \
             --verify-tag \
             --title "crush ${VERSION}" \
             --notes-file dist/RELEASE-NOTES.md
