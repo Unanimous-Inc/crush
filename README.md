@@ -47,10 +47,8 @@ binaries).
 
 A Tandem compiler: the tree is written in the 4.13.0 dialect (`number`, `this`
 as the receiver, no explicit receiver parameter), so the released Tandem 4.13.0
-builds it and `package.tdm` names `compiler = "4.13.0"`. The compiler installs
-in one line (`curl -fsSL
-https://raw.githubusercontent.com/Unanimous-Inc/tandem/main/install.sh | sh`)
-or from the [tandem 4.13.0 release](https://github.com/Unanimous-Inc/tandem/releases/tag/v4.13.0);
+builds it and `package.tdm` names `compiler = "4.13.0"`. It comes from the
+[tandem 4.13.0 release](https://github.com/Unanimous-Inc/tandem/releases/tag/v4.13.0);
 tandem main builds the same tree.
 
 ```sh
