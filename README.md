@@ -53,7 +53,7 @@ tandem main builds the same tree.
 
 ```sh
 make            # tandem build src/main.tdm -o bin/crush
-make test       # the CLI round trip and tree test, the library test, the install, package and workflow tests, the rANS, BWT, splitter and deflate tests
+make test       # the CLI round trip and tree test, the library test, the package and workflow tests, the rANS, BWT, splitter and deflate tests
 ```
 
 ```
@@ -187,15 +187,11 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   unpacks to the same files. Spec:
   [docs/FORMAT.md](docs/FORMAT.md#deflate-recompression).
 
-* Install and release: `packaging/package.sh` packs a built binary as
-  `crush-<VERSION>-<os>-<arch>.tar.gz` (Linux x86-64, macOS arm64 and Intel),
-  `packaging/loki-package.sh` packs the loki package `crush-<VERSION>.tar.gz`,
-  `install.sh` downloads the tarball for the machine and checks it against the
-  release's `SHA256SUMS` before installing `crush` into `$CRUSH_PREFIX/bin`, and
-  `.github/workflows/release.yml` builds, smoke-tests and publishes all of it
-  from a `vX.Y.Z` tag with the installer attached. The package manifest
-  (`package.tdm`, `loki.toon`) also names the binary target, so a loki install
-  puts `crush` on the PATH.
+* Install and release: crush is a loki package. `packaging/loki-package.sh`
+  packs `crush-<VERSION>.tar.gz` (`package.tdm`, `loki.toon`, `src/`, `tests/`),
+  `.github/workflows/release.yml` builds, smoke-tests and publishes it from a
+  `vX.Y.Z` tag, and `package.tdm`'s `loki.toon` names the binary target (`bin`)
+  so `loki install crush` builds the `crush` command beside the library shim.
 
 ## What is not there yet
 
@@ -206,8 +202,7 @@ line uses: `collect(paths: string[]): WalkResult` turns paths on disk into a
   holds the archive in memory).
 * Worker threads: the tandem build is single-threaded and has no `-j`, so a
   block never codes in parallel (`-p` shows how far a single thread has got).
-* Windows: the release carries Linux x86-64 and macOS (arm64, x86_64) binaries
-  only; `install.sh` refuses any other system.
+* Windows: loki supports Linux and macOS; there is no Windows build of crush.
 * Hard links are records in the index and come back as links; ownership
   (uid/gid) is stored for every entry and restored when the process may set
   it. A symlink's own mtime is not restored on extraction.
