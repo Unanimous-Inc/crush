@@ -31,21 +31,17 @@ package in the catalog is the install.
 
 ### How the release is cut
 
-`make package` (or `packaging/package.sh <binary> [outdir]`) makes the platform
-tarball `crush-<VERSION>-<os>-<arch>.tar.gz` in `dist/`, and
 `packaging/loki-package.sh` makes the loki package `crush-<VERSION>.tar.gz`
 (`package.tdm`, `loki.toon`, `src/`, `tests/`). `.github/workflows/release.yml`
-builds it all from a `vX.Y.Z` tag whose `VERSION` file says `X.Y.Z`: it checks
-the tag is on `main` and unreleased, builds the three binaries, checks each one
-answers `--version`, `--help` and `info` and round-trips a file before
-packaging, and publishes the tarballs with `SHA256SUMS` and `install.sh`.
-`tests/install.sh` runs the packaging and the installer into a temporary prefix,
-`tests/loki-package.sh` checks the package layout and manifest, and
-`tests/workflow.sh` checks the release workflow itself (three platforms, no
-Windows, the compiler version `package.tdm` names). Each build
-job prints the tandem commit it built the compiler from (and the Linux job
-attaches it beside the artifacts), so the release notes name the compiler commit
-too.
+builds it from a `vX.Y.Z` tag whose `VERSION` file says `X.Y.Z`: the preflight
+checks that the tag is on `main`, that `VERSION` at that tag is the version and
+that no release exists yet; the build job installs the released Tandem 4.13.0,
+builds `crush`, checks it answers `--version`, `--help` and `info` and
+round-trips a file, and packs the loki tarball; the publish job writes the notes
+and creates the release with that tarball. `tests/loki-package.sh` checks the
+package layout and manifest and `tests/workflow.sh` checks the workflow itself
+(one compiler version, the release carrying the loki package, no platform
+binaries).
 
 ## Build and run
 
