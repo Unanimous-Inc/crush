@@ -5,9 +5,6 @@ build:
 	mkdir -p bin
 	$(TANDEM) build src/main.tdm -o $(BIN)
 
-package: build
-	sh packaging/package.sh $(BIN)
-
 test: build
 	sh tests/roundtrip.sh $(BIN)
 	sh tests/multi.sh $(BIN)
@@ -17,7 +14,6 @@ test: build
 	sh tests/meta.sh $(BIN)
 	sh tests/stream.sh $(BIN)
 	sh tests/cli.sh $(BIN)
-	sh tests/install.sh $(BIN)
 	sh tests/loki-package.sh
 	sh tests/workflow.sh
 	$(TANDEM) build tests/crush.tdm -o bin/crush-test
