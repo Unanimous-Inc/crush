@@ -15,48 +15,8 @@ Version 0.3.1.
 
 ## Install
 
-crush installs from its release, in one line, into `~/.local/bin`:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | sh
-```
-
-The script reads the machine (Linux x86-64, macOS arm64, macOS x86-64; there is
-no Windows build), downloads that release tarball, checks it against the
-release's `SHA256SUMS`, puts `crush` in `$CRUSH_PREFIX/bin` (default
-`~/.local/bin`), prints the version and names the PATH line to add when the
-prefix is not on it. A named release and a system-wide prefix:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_VERSION=0.3.1 sh
-curl -fsSL https://raw.githubusercontent.com/Unanimous-Inc/crush/main/install.sh | CRUSH_PREFIX=/usr/local sh
-```
-
-The same script travels with each release, so a pinned release can be installed
-from its own copy:
-`https://github.com/Unanimous-Inc/crush/releases/download/v0.3.1/install.sh`.
-
-By hand: download the tarball for the machine (os `linux` or `macos`, arch
-`x86_64` or `arm64`) and `SHA256SUMS` from the release, check the tarball
-against the sums, untar it and put the `crush` inside on the PATH.
-
-```sh
-base=https://github.com/Unanimous-Inc/crush/releases/download/v0.3.1
-curl -fsSL -O "$base/crush-0.3.1-linux-x86_64.tar.gz" -O "$base/SHA256SUMS"
-sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf crush-0.3.1-linux-x86_64.tar.gz
-install -m 755 crush ~/.local/bin/crush
-crush --version    # crush 0.3.1
-```
-
-`CRUSH_TARBALL=/path/to/crush-0.3.1-linux-x86_64.tar.gz CRUSH_SUMS=/path/to/SHA256SUMS sh install.sh`
-installs from a tarball already on disk, checking it against the sums when they
-are given.
-
-### With loki
-
-crush is also a [loki](https://github.com/Unanimous-Inc/loki) package, so it can
-be installed from the catalog and built by the project's own compiler:
+crush installs with [loki](https://github.com/Unanimous-Inc/loki), from the
+catalog:
 
 ```sh
 loki install crush              # the library: import { compress, extract } from "crush"
@@ -64,7 +24,10 @@ loki install --global crush     # the same, plus crush on $LOKI_PREFIX/bin
 ```
 
 The package's `loki.toon` names the binary target as well (`bin`, the artefact
-loki builds `src/main.tdm` to), which is what puts `crush` on the PATH.
+loki builds `src/main.tdm` to), so `loki install` builds the `crush` command and
+links it into the project's `.loki/bin` (or `$LOKI_PREFIX/bin` with
+`--global`). There is no standalone download and no installer script: the
+package in the catalog is the install.
 
 ### How the release is cut
 
